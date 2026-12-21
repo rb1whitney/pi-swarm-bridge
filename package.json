@@ -68,6 +68,6 @@
     "@earendil-works/pi-tui": "^1.10.0",
     "@types/node": "^22.19.0",
     "typebox": "^1.3.0",
-    "typescript": "^5.9.0"
+    "typescript": "^7.1.2"
   }
 }
