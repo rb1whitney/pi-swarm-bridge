@@ -125,7 +125,7 @@ files stay as they are. Drop it and ask again from your new commit.
 
 ## Workflow 5: start in one tool, finish in another
 
-[Claude Code](https://github.com/rb1whitney/claude-swarm-hub), [pi](https://github.com/rb1whitney/pi-swarm-bridge) and
+[Claude Code](https://github.com/rb1whitney/claude-swarm-bridge), [pi](https://github.com/rb1whitney/pi-swarm-bridge) and
 [Antigravity](https://github.com/rb1whitney/agy-swarm-bridge) each have a plugin, and all three share one board per
 repository. With two of them installed, open both in the practice project, start a run in one and approve it in the other.
 Both show the same progress.

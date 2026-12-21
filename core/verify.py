@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the copies of this folder identical in claude-swarm-hub, agy-swarm-bridge and pi-swarm-bridge.
+"""Keep the copies of this folder identical in claude-swarm-bridge, agy-swarm-bridge and pi-swarm-bridge.
 
   verify.py               check this copy against manifest.json (CI does this)
   verify.py --from DIR    take over the core of another checkout, then check it

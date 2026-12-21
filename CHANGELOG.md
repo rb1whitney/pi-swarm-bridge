@@ -44,4 +44,4 @@ All notable changes to this project are documented here. The format follows
 
 - First release: give one problem to several coding agents, approve their plan, get a tested and reviewed diff, apply it.
 - `demo` runs the whole flow on a throwaway project.
-- The shared core in `core/`, identical in claude-swarm-hub, agy-swarm-bridge and pi-swarm-bridge.
+- The shared core in `core/`, identical in claude-swarm-bridge, agy-swarm-bridge and pi-swarm-bridge.

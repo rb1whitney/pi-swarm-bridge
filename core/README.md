@@ -20,7 +20,7 @@ python3 core/swarm.py apply
 
 ## The same folder in three repositories
 
-`claude-swarm-hub`, `agy-swarm-bridge` and `pi-swarm-bridge` each carry a full copy, so each works alone. No one of them
+`claude-swarm-bridge`, `agy-swarm-bridge` and `pi-swarm-bridge` each carry a full copy, so each works alone. No one of them
 needs the others. After a change here:
 
 ```sh

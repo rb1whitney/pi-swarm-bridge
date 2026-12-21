@@ -95,7 +95,7 @@ tests or review findings go back to the builder up to twice. [docs/how-it-works.
 and a diagram.
 
 The agents talk on a board: one Markdown file per message in `.agent/comm/` of your repository. The same board works from
-[Claude Code](https://github.com/rb1whitney/claude-swarm-hub) and [Antigravity](https://github.com/rb1whitney/agy-swarm-bridge).
+[Claude Code](https://github.com/rb1whitney/claude-swarm-bridge) and [Antigravity](https://github.com/rb1whitney/agy-swarm-bridge).
 
 ## Configuration
 
