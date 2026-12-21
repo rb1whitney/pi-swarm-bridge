@@ -1,5 +1,7 @@
 """Choosing a team and a test command, first-run help, and messages that say what to do next."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -35,6 +37,19 @@ class TeamTest(Sandbox):
     def test_claude_never_runs_on_the_default_model_unasked(self):
         self.assertEqual(env.parse_team("claude,pi")[0]["model"], "sonnet")
         self.assertIsNone(env.parse_team("claude,pi")[1]["model"])
+
+
+class ArgumentOrderTest(Sandbox):
+    def test_text_may_follow_the_options(self):
+        """All three plugins call `change <topic> --background ... -`, which Python 3.11 used to refuse."""
+        self.plan("--check", "true")
+        code, out, err = self.swarm("change", "t1", "--host", "pi", "-", stdin="use tabs")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue([m for m in self.board() if m["body"].strip() == "use tabs"])
+
+    def test_a_mistyped_option_is_still_refused(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.swarm("status", "--nope")
 
 
 class CheckTest(Sandbox):

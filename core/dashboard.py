@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import socketserver
 import subprocess
 import sys
 from pathlib import Path
@@ -130,6 +131,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Dashboard(http.server.ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        # The standard one also looks up this machine's name, which can take many seconds on macOS.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def __init__(self, cwd, port):
         super().__init__(("127.0.0.1", port), Handler)

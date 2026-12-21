@@ -56,6 +56,10 @@ class DashboardTest(Sandbox):
             self.assertIn(" 400 ", self.raw("POST /api/action HTTP/1.1", f"X-Swarm-Token: {self.token}",
                                             "Content-Type: application/json", "Content-Length: 500", body=b"{}"))
 
+    def test_starting_does_not_look_up_this_machines_name(self):
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("slow on macOS")):
+            dashboard.make_server(self.repo, port=0).server_close()
+
     def test_listens_on_this_machine_only(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 

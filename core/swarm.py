@@ -742,7 +742,14 @@ def parser():
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
+    ap = parser()
+    args, rest = ap.parse_known_args(argv)
+    # Older Pythons give up on free text that follows an option, as in `change t1 --background -`.
+    words = next((name for name in ("problem", "text") if isinstance(getattr(args, name, None), list)), None)
+    if rest and (words is None or any(r.startswith("-") and r != "-" for r in rest)):
+        ap.error("unrecognized arguments: " + " ".join(rest))
+    if rest:
+        getattr(args, words).extend(rest)
     try:
         return args.func(args)
     except KeyboardInterrupt:

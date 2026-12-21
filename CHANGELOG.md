@@ -29,6 +29,7 @@ All notable changes to this project are documented here. The format follows
 - A banner line that a user's own agent setup asks for is dropped from board posts, and agents are no longer prompted to
   comment on it.
 - The reviewer no longer counts "I cannot run the tests" as an unmet requirement, which caused needless rebuilds.
+- Asking for a change works on Python 3.11, and the dashboard starts at once on macOS.
 - An open view stays on the run you are looking at when another one finishes.
 
 ### Security
