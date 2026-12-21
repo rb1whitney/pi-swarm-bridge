@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.ruff_cache/
+.agent/
+.DS_Store
+node_modules/
+*.tgz
