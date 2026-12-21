@@ -1,0 +1,207 @@
+"""How one agent takes one turn: a one-shot command by default, or a session on a local Omnigent server."""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+import comm
+
+TURN_SECONDS = int(os.environ.get("SWARM_TURN_SECONDS", "900"))
+DEFAULT_URL = "http://127.0.0.1:6767"
+
+_running, _guard = set(), threading.Lock()
+_stopping = False
+
+
+def run(cmd, cwd, timeout, stdin=None, env=None, shell=False):
+    """Run in its own process group so a timeout or a cancel also ends whatever the command started."""
+    with _guard:
+        if _stopping:
+            raise comm.CommError("cancelled")
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, env=env, shell=shell, text=True, errors="replace", start_new_session=True,
+            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        _running.add(proc)
+    try:
+        out, err = proc.communicate(stdin, timeout=timeout)
+        return proc.returncode, out, err
+    except BaseException as exc:
+        _kill(proc)
+        out, err = proc.communicate()
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return 124, out, f"{err}\ntimed out after {timeout} seconds"
+        raise
+    finally:
+        with _guard:
+            _running.discard(proc)
+
+
+def _kill(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def stop_all():
+    """For a signal handler: end every turn in progress and let none start."""
+    global _stopping
+    _stopping = True
+    for proc in list(_running):
+        _kill(proc)
+
+
+class CliBackend:
+    """One command per turn. The thread is in the prompt, so no session has to stay alive."""
+
+    def check(self, team):
+        missing = sorted({m["kind"] for m in team if shutil.which(m["kind"]) is None})
+        if missing:
+            raise comm.CommError(f"Not on PATH: {', '.join(missing)}. Install it, or choose others with --team.")
+
+    @staticmethod
+    def command(member, prompt, write):
+        """(argv, stdin). Nobody is offered a shell: the builder edits files and the workflow runs the checks."""
+        kind, model = member["kind"], member.get("model")
+        if kind == "claude":
+            cmd = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
+                   "--tools", "Read,Grep,Glob,Edit,Write" if write else "Read,Grep,Glob"]
+            cmd += ["--permission-mode", "acceptEdits"] if write else []
+        elif kind == "pi":
+            # The user's own extensions stay on, since they may hold the login. --tools limits
+            # pi's own tools, but a provider that brings its own (pi-antigravity does) ignores it: flow.tidy and the
+            # check for edits during review are what cover that.
+            cmd = ["pi", "-p", "--no-session", "--no-approve", "--no-mcp",
+                   "--tools", "read,grep,find,ls,edit,write" if write else "read,grep,find,ls"]
+        else:
+            cmd = ["agy", "--mode", "accept-edits" if write else "plan", "--print-timeout", f"{TURN_SECONDS}s"]
+        if model:
+            cmd += ["--model", model]
+        if kind == "claude":
+            return cmd, prompt
+        return (cmd + [prompt] if kind == "pi" else cmd + ["-p", prompt]), None
+
+    def turn(self, member, prompt, cwd, write):
+        cmd, stdin = self.command(member, prompt, write)
+        # SWARM_TURN keeps this project's own plugins quiet inside the agents they start.
+        env = {**os.environ, "AGENT_COMM_HOOKS": "0", "SWARM_TURN": "1"}
+        code, out, err = run(cmd, cwd, TURN_SECONDS + 15, stdin, env)
+        if code != 0 or not out.strip():
+            detail = (err.strip() or out.strip() or "no output").splitlines()[-1]
+            raise comm.CommError(
+                f"{member['name']} failed (exit {code}): {comm._printable(detail)}. "
+                f"Does `{member['kind']}` answer when you run it yourself?")
+        return out.strip()
+
+    def where(self, member):
+        return None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+# The server is on this machine: prompts must not go through a proxy, or follow a redirect elsewhere.
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+
+class OmnigentBackend:
+    """One session per agent on an already running local Omnigent server; each turn wakes it."""
+
+    def __init__(self, url=None, sessions=None, poll=2.0, direct=None):
+        self.direct = direct or CliBackend()
+        self.url = (url or os.environ.get("SWARM_OMNIGENT_URL") or DEFAULT_URL).rstrip("/")
+        self.sessions = {} if sessions is None else sessions
+        self.poll = poll
+        parsed = urllib.parse.urlparse(self.url)
+        if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise comm.CommError(f"Omnigent must be a local http server, not {comm._printable(self.url)}")
+
+    def _req(self, path, data=None):
+        req = urllib.request.Request(
+            f"{self.url}{path}", None if data is None else json.dumps(data).encode(),
+            {"Content-Type": "application/json"},
+        )
+        try:
+            with LOCAL.open(req, timeout=60) as resp:
+                raw = resp.read()
+        except (urllib.error.URLError, OSError) as exc:
+            raise comm.CommError(f"Omnigent request to {self.url} failed: {exc}") from exc
+        return json.loads(raw) if raw.strip() else {}
+
+    def check(self, team):
+        if shutil.which("omnigent") is None:
+            raise comm.CommError("omnigent is not on PATH. Install it, or leave out --omnigent.")
+        try:
+            self._req("/v1/sessions?limit=1")
+        except comm.CommError as exc:
+            raise comm.CommError(f"{exc}. Start it with: omnigent start --no-open") from exc
+
+    def _answers(self, sid):
+        page = self._req(f"/v1/sessions/{sid}/items?limit=100&order=desc")
+        return [
+            (i.get("id"), "".join(c.get("text", "") for c in i.get("content") or [] if isinstance(c, dict)))
+            for i in page.get("data", []) if i.get("type") == "message" and i.get("role") == "assistant"
+        ]
+
+    def turn(self, member, prompt, cwd, write):
+        # In a new worktree agy's terminal first asks whether to trust the folder, which fails the Omnigent turn.
+        # That answer is the user's, so agy runs as a one-shot command here too.
+        if member["kind"] == "agy":
+            return self.direct.turn(member, prompt, cwd, write)
+        sid, before = self.sessions.get(member["name"]), set()
+        if sid is None:
+            cmd = ["omnigent", "session", "create", "--server", self.url,
+                   "--agent", member["kind"], "--workspace", str(cwd), "--title", member["name"],
+                   "--message-file", "-", "--json"]
+            if member.get("model"):
+                cmd += ["--model", member["model"]]
+            if member["kind"] == "claude":
+                cmd += ["--permission-mode", "auto"]
+            code, out, err = run(cmd, cwd, 180, prompt)
+            match = re.search(r"\b(?:conv_)?[0-9a-f]{32}\b", out)
+            if code != 0 or not match:
+                detail = (err.strip() or out.strip() or "no session id").splitlines()[-1]
+                raise comm.CommError(f"Omnigent could not start {member['name']}: {comm._printable(detail)}")
+            sid = self.sessions[member["name"]] = match.group(0)
+        else:
+            before = {i for i, _ in self._answers(sid)}
+            self._req(f"/v1/sessions/{sid}/events", {
+                "type": "message",
+                "data": {"role": "user", "content": [{"type": "input_text", "text": prompt}]},
+            })
+        deadline, last, steady = time.time() + TURN_SECONDS, None, 0
+        while time.time() < deadline:
+            time.sleep(self.poll)
+            status = self._req(f"/v1/sessions/{sid}").get("status")
+            fresh = [(i, t) for i, t in self._answers(sid) if i not in before and t.strip()]
+            if status == "failed":
+                raise comm.CommError(f"{member['name']} failed in Omnigent. Open {self.where(member)}")
+            # A session can look idle between steps, so the same answer must hold for two polls.
+            steady = steady + 1 if status == "idle" and fresh and fresh[0] == last else 0
+            last = fresh[0] if fresh else None
+            if steady >= 2:
+                return last[1].strip()
+        raise comm.CommError(
+            f"{member['name']} did not answer in {TURN_SECONDS} seconds. "
+            f"It may be waiting for you: {self.where(member)}"
+        )
+
+    def where(self, member):
+        sid = self.sessions.get(member["name"])
+        return f"{self.url}/c/{sid}" if sid else None
+
+
+def backend(name, sessions=None):
+    return OmnigentBackend(sessions=sessions) if name == "omnigent" else CliBackend()

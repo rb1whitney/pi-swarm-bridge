@@ -1,0 +1,32 @@
+# Security
+
+## Reporting a problem
+
+Please do not open a public issue. Use GitHub's private reporting:
+[report a vulnerability](https://github.com/rb1whitney/pi-swarm-bridge/security/advisories/new). You get an answer within 7 days.
+Only the latest release gets fixes.
+
+## What this plugin does on your machine
+
+It starts the coding agents you already have (`claude`, `pi`, `agy`) as programs under your own account, with your own
+logins. Knowing what that means helps you decide what to give it.
+
+- **Your checkout is not touched until you apply.** Agents work in a separate git worktree next to your repository.
+  `apply` writes the reviewed diff to your files without committing, and prints the command to undo it.
+- **Only you start, approve and apply.** In pi those commands are yours to type; the model cannot run them by
+  itself. See the README for the exact list.
+- **Agents are asked, not forced, to stay read-only while they talk.** Claude and agy are started in read-only modes. pi
+  is given read-only tools, but a pi provider that brings its own tools (pi-antigravity does) can still write. Files
+  that change while the agents only talk are put back before the build, and a change during the review voids the
+  review. All of this happens inside the worktree.
+- **Agents are not sandboxed.** They run as you and can read what you can read. The builder can edit files, and no agent
+  is given a shell, but some providers have their own tools. Run solves only in repositories and with agents you trust.
+- **The problem you type is passed as data.** It reaches the agents over standard input, never inside a shell command.
+- **The board is plain text on your disk**, in `.agent/comm` of the repository (ignored by git). Do not paste secrets into
+  a problem or a remark.
+- **The dashboard listens on this machine only.** It binds to `127.0.0.1`, answers only requests carrying the random
+  key in the address it prints, and refuses requests that name another host or come from another site. That keeps web
+  pages you visit from reading the board or pressing its buttons. Its address is kept in a file only you can read, and
+  it stops with `dashboard --stop`. Anyone who has the full address can act as you, so do not share it.
+- **Signing is optional.** `python3 core/swarm.py sign` makes a key so that only this machine can post. It keeps out
+  other computers, for example one that syncs the folder. It does not keep apart programs running under your account.
