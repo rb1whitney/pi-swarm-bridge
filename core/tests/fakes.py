@@ -27,6 +27,12 @@ from pathlib import Path
 kind = Path(sys.argv[0]).name
 if sys.argv[1:] == ["--version"]:
     print("1.0 fake"); sys.exit()
+if sys.argv[1:] in (["--list-models"], ["models"]):
+    if os.environ.get("FAKE_DIE") == kind:
+        print("not logged in", file=sys.stderr); sys.exit(3)
+    print("provider  model    context\\nacme      small-1  200K" if kind == "pi" else
+          "Fetching...\\nbig-2-high\\tBig 2 (High)")
+    sys.exit()
 prompt = sys.stdin.read() if kind == "claude" else sys.argv[-1]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps({"kind": kind, "args": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
@@ -62,6 +68,10 @@ elif "Review the diff" in prompt:
     met = "NOT MET" if os.environ.get("FAKE_UNMET") == "1" else "MET"
     print(os.environ.get("FAKE_REVIEW", "PASS") + " reviewed\\nRequirements:")
     print("- " + met + ': "it is broken" (new.txt:1)')
+elif "ready.txt" in prompt:
+    if os.environ.get("FAKE_IDLE") != "1":
+        Path("ready.txt").write_text("ready")
+    print("ready")
 else:
     print("ready")
 '''

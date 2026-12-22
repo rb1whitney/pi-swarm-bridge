@@ -152,11 +152,12 @@ class WatchTest(unittest.TestCase):
 class CardTest(unittest.TestCase):
     def test_a_card_names_the_state_and_the_keys(self):
         planned = run("planned", plan="p", label="plan ready")
-        self.assertEqual(swarm.card(planned, "/swarm-watch"),
-                         "**Swarm: plan ready**: fix t1\n\nIn the live view (/swarm-watch): "
+        self.assertEqual(swarm.card(planned, "/swarm-bridge:watch"),
+                         "**Swarm: plan ready**: fix t1\n\nIn the live view (/swarm-bridge:watch): "
                          "`b` build it, `c` change it, `x` drop it.")
         working = run("discussing", running=True, label="discussing")
-        self.assertIn("Now: lead writes. Follow it live with /swarm-watch.", swarm.card(working, "/swarm-watch"))
+        self.assertIn("Now: lead writes. Follow it live with /swarm-bridge:watch.",
+                      swarm.card(working, "/swarm-bridge:watch"))
 
 
 class CommandTest(unittest.TestCase):

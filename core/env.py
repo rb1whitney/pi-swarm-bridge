@@ -179,7 +179,7 @@ def _version(kind):
         return "installed, but --version gave no answer"
 
 
-def doctor(cwd, host=None):
+def doctor(cwd, host=None, team=None):
     """List of {level: ok|warn|fail, name, text}. Reads only; nothing is created or changed."""
     out = []
 
@@ -211,7 +211,7 @@ def doctor(cwd, host=None):
             f"will run: {check}" if check else "no test command found; add one with --check \"your command\"")
     if have:
         try:
-            add("ok", "team", describe(choose_team(host=host)))
+            add("ok", "team", describe(choose_team(team, host)))
         except comm.CommError as exc:
             add("fail", "team", str(exc))
     root = board_root(cwd)

@@ -18,6 +18,7 @@ const COMMANDS: Record<string, string> = {
 	cancel: "stop working agents",
 	status: "every solve in this repository",
 	team: "who leads, builds and reviews",
+	capabilities: "the models each agent offers",
 	doctor: "check the setup",
 	dashboard: "the same view in a browser, on this machine only",
 	help: "this list",
@@ -40,6 +41,8 @@ const SAID: Record<string, string> = {
 	change: "Passed on to the agents.",
 	say: "They read it on their next turn.",
 };
+const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
 const POST_TYPES = ["reply", "proposal", "ack", "blocker", "done"] as const;
 
 export function createExtension(core: Core = realCore) {
@@ -221,23 +224,40 @@ export function createExtension(core: Core = realCore) {
 						return print(["status", "--host", "pi"]);
 					case "team":
 						return print(["team", "--host", "pi", ...(rest ? [rest] : [])]);
+					case "capabilities":
+						return print(["capabilities", ...(rest ? [rest] : [])]);
 					case "doctor":
+						if (rest === "--live") ctx.ui.notify("Giving each agent of the team one tiny turn. This can take a minute or two.", "info");
 						return print(["doctor", "--host", "pi", ...(rest === "--live" ? ["--live"] : [])]);
 					case "help":
-						return ctx.ui.notify(Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(9)} ${d}`).join("\n"), "info");
+						return ctx.ui.notify(Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(12)} ${d}`).join("\n"), "info");
 					default:
 						return ctx.ui.notify(`There is no /swarm ${sub}. To have agents solve something: /swarm solve ${sub} ${rest}`.trim(), "warning");
 				}
 			},
 		});
 
+		/** The user's own words on a plain board thread, to everyone on it. A solve hears the user through /swarm say. */
+		const speak = async (ctx: ExtensionContext, topic: string, verb: string, words: string): Promise<[string, "info" | "error"]> => {
+			if (!TOPIC.test(topic)) return [`"${topic}" is not a topic name.`, "error"];
+			if (runs.some((r) => r.topic === topic)) return [`'${topic}' is a solve; tell its agents with /swarm say.`, "error"];
+			const [, id = "", text = ""] = verb === "reply" ? /^(\S+)\s+([\s\S]+)$/.exec(words) ?? [] : ["", "", words];
+			if (verb === "reply" && !POST_ID.test(id)) return ["Say which post: /board <topic> reply <id> <text>", "error"];
+			if (!text) return ["Say what to post: /board <topic> say <text>", "error"];
+			const r = await core(commArgs("post", "--topic", topic, "--from", "human", "--to", "all", "--type", id ? "reply" : "brief",
+				...(id ? ["--reply-to", id] : []), "--body-file", "-"), ctx.cwd, text, "comm");
+			return r.ok ? [`Posted on ${topic}.`, "info"] : [r.err, "error"];
+		};
+
 		pi.registerCommand("board", {
-			description: "Read what the swarm agents wrote",
+			description: "Read what the swarm agents wrote, or write on a board topic",
 			handler: async (args, ctx) => {
 				start(ctx);
 				const problem = await refresh(ctx);
 				if (problem) return ctx.ui.notify(problem, "error");
-				if (args.trim()) focus = args.trim();
+				const [, topic = "", verb = "", words = ""] = /^(\S*)(?:\s+(say|reply)(?=\s|$))?\s*([\s\S]*)$/.exec(args.trim()) ?? [];
+				if (verb) return ctx.ui.notify(...await speak(ctx, topic, verb, words.trim()));
+				if (topic) focus = topic;
 				return open(ctx, "talk");
 			},
 		});
@@ -246,15 +266,15 @@ export function createExtension(core: Core = realCore) {
 		pi.registerTool({
 			name: "swarm_read",
 			label: "Swarm",
-			description: "Read solves in this repository: their status, the plan or result of one, or the discussion between the agents.",
-			promptSnippet: "Read the status, plan, result or discussion of /swarm solves",
+			description: "Read solves in this repository: their status, the plan or result of one, or the discussion between the agents. `capabilities` lists the models each installed agent offers.",
+			promptSnippet: "Read the status, plan, result or discussion of /swarm solves, and the models each agent offers",
 			promptGuidelines: ["Use swarm_read when the user asks about a swarm, a solve, its plan or what the agents said. Only the user starts, approves or applies a solve, with /swarm."],
 			parameters: Type.Object({
-				what: Type.Union([Type.Literal("status"), Type.Literal("show"), Type.Literal("board"), Type.Literal("diff")]),
+				what: Type.Union([Type.Literal("status"), Type.Literal("show"), Type.Literal("board"), Type.Literal("diff"), Type.Literal("capabilities")]),
 				topic: Type.Optional(Type.String({ description: "Name of the solve; needed for show" })),
 			}),
 			async execute(_id, params, _signal, _update, ctx) {
-				const topic = params.topic ?? (params.what === "show" ? current()?.topic : undefined);
+				const topic = params.what === "capabilities" ? undefined : params.topic ?? (params.what === "show" ? current()?.topic : undefined);
 				if (topic?.startsWith("-")) throw new Error("not a topic name");
 				const r = await core([params.what, ...(topic ? [topic] : [])], ctx.cwd);
 				if (!r.ok) throw new Error(r.err);
@@ -265,7 +285,7 @@ export function createExtension(core: Core = realCore) {
 		const me = process.env.SWARM_NAME || "pi";
 		const commArgs = (...args: string[]) => ["--root", root, ...args];
 		const plainTopic = async (ctx: ExtensionContext, topic: string) => {
-			if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(topic)) throw new Error("not a topic name");
+			if (!TOPIC.test(topic)) throw new Error("not a topic name");
 			if (!root) {
 				const problem = await refresh(ctx);
 				if (problem) throw new Error(problem);
@@ -295,7 +315,7 @@ export function createExtension(core: Core = realCore) {
 				await plainTopic(ctx, params.topic);
 				const names = params.to.filter((n) => /^[a-z][a-z0-9_-]{0,31}$/.test(n));
 				if (names.length !== params.to.length || names.includes("human")) throw new Error("names are lowercase, and 'human' is the user");
-				if (params.reply_to && !/^\d{3,}-[a-z][a-z0-9_-]{0,31}$/.test(params.reply_to)) throw new Error("not a post id");
+				if (params.reply_to && !POST_ID.test(params.reply_to)) throw new Error("not a post id");
 				const r = await core(commArgs("post", "--topic", params.topic, "--from", me, "--to", names.join(","), "--type", params.type,
 					...(params.reply_to ? ["--reply-to", params.reply_to] : []), "--body-file", "-"), ctx.cwd, params.body, "comm");
 				if (!r.ok) throw new Error(r.err);

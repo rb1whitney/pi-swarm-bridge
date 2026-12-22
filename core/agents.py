@@ -6,15 +6,23 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 import comm
 
 TURN_SECONDS = int(os.environ.get("SWARM_TURN_SECONDS", "900"))
+TRY_SECONDS = 120
+LIST_SECONDS = 30
+# What Claude Code always accepts. It has no command that lists models; a full model name works too.
+CLAUDE_MODELS = ["sonnet", "opus", "haiku"]
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_MODEL_RE = re.compile(r"[A-Za-z0-9][\w./:@+\[\]-]*")
 DEFAULT_URL = "http://127.0.0.1:6767"
 
 _running, _guard = set(), threading.Lock()
@@ -91,11 +99,11 @@ class CliBackend:
             return cmd, prompt
         return (cmd + [prompt] if kind == "pi" else cmd + ["-p", prompt]), None
 
-    def turn(self, member, prompt, cwd, write):
+    def turn(self, member, prompt, cwd, write, seconds=TURN_SECONDS + 15):
         cmd, stdin = self.command(member, prompt, write)
         # SWARM_TURN keeps this project's own plugins quiet inside the agents they start.
         env = {**os.environ, "AGENT_COMM_HOOKS": "0", "SWARM_TURN": "1"}
-        code, out, err = run(cmd, cwd, TURN_SECONDS + 15, stdin, env)
+        code, out, err = run(cmd, cwd, seconds, stdin, env)
         if code != 0 or not out.strip():
             detail = (err.strip() or out.strip() or "no output").splitlines()[-1]
             raise comm.CommError(
@@ -105,6 +113,55 @@ class CliBackend:
 
     def where(self, member):
         return None
+
+
+def _parse_agy_models(text):
+    """`agy models` prints an id, then a tab or a gap, then a name, with a spinner in front."""
+    rows = (re.split(r"\t|\s{2,}", line.strip()) for line in _ANSI_RE.sub("", text).replace("\r", "\n").splitlines())
+    ids = [r[0] for r in rows if len(r) > 1 and _MODEL_RE.fullmatch(r[0]) and re.search(r"[-.]", r[0])]
+    return list(dict.fromkeys(ids))
+
+
+def _parse_pi_models(text):
+    """`pi --list-models` prints a table that starts with provider and model; pi takes them as provider/model."""
+    rows = [line.split() for line in _ANSI_RE.sub("", text).splitlines()]
+    head = next((i for i, r in enumerate(rows) if r[:2] == ["provider", "model"]), len(rows))
+    ids = [f"{r[0]}/{r[1]}" for r in rows[head + 1:] if len(r) > 2]
+    return list(dict.fromkeys(i for i in ids if _MODEL_RE.fullmatch(i)))
+
+
+LISTS = {"agy": (["agy", "models"], _parse_agy_models), "pi": (["pi", "--list-models"], _parse_pi_models)}
+
+
+def capabilities(kind):
+    """The models an agent offers, from the agent itself: {models, source: live|default, error}. Reads no settings."""
+    if kind not in LISTS:
+        return {"models": list(CLAUDE_MODELS), "source": "default", "error": None}
+    cmd, parse = LISTS[kind]
+    # An empty folder: a repository's own extensions have no say in what is listed.
+    with tempfile.TemporaryDirectory(prefix="swarm-models-") as folder:
+        try:
+            code, out, err = run(cmd, folder, LIST_SECONDS,
+                                 env={**os.environ, "AGENT_COMM_HOOKS": "0", "SWARM_TURN": "1"})
+        except OSError as exc:
+            return {"models": [], "source": "live", "error": str(exc)}
+    models = parse(out) if code == 0 else []
+    why = None if models else comm._printable(((err.strip() or out.strip() or "no output").splitlines())[-1], 200)
+    return {"models": models, "source": "live", "error": why}
+
+
+def try_out(member, write):
+    """One real turn in an empty folder: what is wrong with this agent, or None."""
+    task = "Create a file named ready.txt that contains the word ready. Then reply" if write else "Reply"
+    with tempfile.TemporaryDirectory(prefix="swarm-try-") as folder:
+        try:
+            CliBackend().turn(member, f"{task} with the single word ready.", folder, write, TRY_SECONDS)
+        except comm.CommError as exc:
+            return str(exc)
+        if write and not (Path(folder) / "ready.txt").is_file():
+            return (f"{member['name']} answers, but did not create the file it was asked for. Allow {member['kind']} "
+                    "to edit files without asking, or let another agent build: team lead,builder,reviewer")
+    return None
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

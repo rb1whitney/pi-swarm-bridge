@@ -5,11 +5,13 @@ Every command works on the repository you are in. Nothing touches your checkout 
 """
 
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -151,7 +153,8 @@ def actions(state, running):
 def card(info, opener):
     """A short note to the user about one run: what is going on and the keys for what they can do now.
 
-    `opener` is how this host opens the live view, such as `/swarm-watch`. Hooks show it to the user only."""
+    `opener` is how this host opens the live view, such as `/swarm-bridge:watch`.
+    Hooks show it to the user only."""
     title = " ".join(str(info["title"]).split())[:100]
     head = f"**Swarm: {info['label']}**: {title}"
     if info["is_running"]:
@@ -349,11 +352,10 @@ def cmd_change(args):
 
 
 def cmd_say(args):
-    run = load(args.topic)
-    text = sys.stdin.read() if args.text == ["-"] else " ".join(args.text)
-    if not text.strip():
+    text = (sys.stdin.read() if args.text == ["-"] else " ".join(args.text)).strip()
+    if not text:
         raise comm.CommError("Say something.")
-    print(run.post(flow.USER, "reply", text.strip()))
+    print(load(args.topic).post(flow.USER, "reply", text))
     return 0
 
 
@@ -555,23 +557,51 @@ def cmd_team(args):
     return 0
 
 
+def cmd_capabilities(args):
+    kinds = [args.agent] if args.agent else env.installed()
+    if args.agent and not shutil.which(args.agent):
+        raise comm.CommError(f"{args.agent} is not on PATH.")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(kinds))) as pool:
+        found = dict(zip(kinds, pool.map(agents.capabilities, kinds), strict=True))
+    if args.json:
+        print(json.dumps({"schema_version": 1, "agents": found}))
+        return 0
+    for kind, info in found.items():
+        more = " (a full model name works too)" if info["source"] == "default" else ""
+        note = f": no list ({info['error']})" if info["error"] else f", {len(info['models'])} models{more}"
+        print(f"{kind}{note}")
+        # As a team takes them, so a line can be copied.
+        print("".join(f"  {kind}:{m}\n" for m in info["models"]), end="")
+    print("\nUse them in a team of lead,builder,reviewer: solve --team or team" if found else "No agent is on PATH.")
+    return 0
+
+
+def try_team(text, host):
+    """Each agent of the team does what a solve will ask of it: the builder edits a file, the others answer."""
+    try:
+        team = env.choose_team(text, host)
+    except comm.CommError:
+        return []  # doctor has said why
+    # The same agent and model in two reading roles is one question, not two.
+    jobs = {(m["kind"], m["model"], i == 1): m for i, m in enumerate(team) if shutil.which(m["kind"])}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(jobs))) as pool:
+        wrong = list(pool.map(agents.try_out, jobs.values(), [write for _, _, write in jobs]))
+    return [{"level": "fail" if problem else "ok", "name": f"{kind} {'edits' if write else 'answers'}",
+             "text": problem or f"yes{f' [{model}]' if model else ''}"}
+            for (kind, model, write), problem in zip(jobs, wrong, strict=True)]
+
+
 def cmd_doctor(args):
-    found = env.doctor(args.cwd, args.host)
+    found = env.doctor(args.cwd, args.host, args.team)
     if args.live:
-        for kind in env.installed():
-            member = {"name": kind, "kind": kind, "model": env.DEFAULT_MODELS.get(kind)}
-            try:
-                agents.CliBackend().turn(member, "Reply with the single word ready.", args.cwd, False)
-                found.append({"level": "ok", "name": f"{kind} answers", "text": "yes"})
-            except comm.CommError as exc:
-                found.append({"level": "fail", "name": f"{kind} answers", "text": str(exc)})
+        found += try_team(args.team, args.host)
     if args.json:
         print(json.dumps(found))
     else:
         for c in found:
             print(f"{c['level']:<5}{c['name']:<15}{c['text']}")
         if not any(c["level"] == "fail" for c in found):
-            print("\nAll set." + ("" if args.live else " To also check that each agent is logged in: doctor --live"))
+            print("\nAll set." + ("" if args.live else " To try each agent of the team for real: doctor --live"))
     return 1 if any(c["level"] == "fail" for c in found) else 0
 
 
@@ -724,8 +754,13 @@ def parser():
     p.add_argument("--json", action="store_true")
     p = add("team", cmd_team, "show or set who leads, builds and reviews")
     p.add_argument("team", nargs="?", help="for example claude:haiku,pi,agy; 'auto' goes back to picking for you")
+    p = add("capabilities", cmd_capabilities, "list the models each installed agent offers")
+    p.add_argument("agent", nargs="?", choices=env.KINDS, help="only this one")
+    p.add_argument("--json", action="store_true")
     p = add("doctor", cmd_doctor, "check that everything is in place")
-    p.add_argument("--live", action="store_true", help="also ask each agent for a one-word answer")
+    p.add_argument("--team", help="check this team instead of the saved one")
+    p.add_argument("--live", action="store_true",
+                   help="also give each agent of the team one tiny turn; the builder edits a file")
     p.add_argument("--json", action="store_true")
     p = add("watch", cmd_watch, "a live view in the terminal, with a key for each thing you can do now")
     p.add_argument("--window", action="store_true", help="open it in a new terminal window or tmux split, and return")

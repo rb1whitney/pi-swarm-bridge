@@ -103,7 +103,24 @@ class FirstRunTest(Sandbox):
         with mock.patch.dict(os.environ, {"FAKE_DIE": "pi"}):
             code, out, _ = self.swarm("doctor", "--live")
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"fail +pi answers +pi failed \(exit 3\): no quota")
+        self.assertRegex(out, r"fail +pi edits +pi-builder failed \(exit 3\): no quota")
+        self.assertRegex(out, r"ok +claude answers")
+
+    def test_doctor_live_tries_the_team_that_will_work_and_leaves_nothing_behind(self):
+        before = sorted(self.base.rglob("*"))
+        code, out, _ = self.swarm("doctor", "--live", "--team", "pi:small,pi:big,pi:small")
+        self.assertEqual(code, 0, out)
+        tried = sorted((c["args"][c["args"].index("--model") + 1], "write" in c["args"][-4]) for c in self.calls())
+        self.assertEqual(tried, [("big", True), ("small", False)])
+        self.assertFalse([c for c in self.calls() if Path(c["cwd"]).exists()])
+        self.assertEqual([p for p in sorted(self.base.rglob("*")) if p != self.log], before)
+
+    def test_doctor_live_finds_a_builder_that_may_not_edit_but_the_next_solve_still_starts(self):
+        with mock.patch.dict(os.environ, {"FAKE_IDLE": "1"}):
+            code, out, _ = self.swarm("doctor", "--live", "--team", "claude,pi,claude")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"fail +pi edits +pi-builder answers, but did not create")
+        self.assertEqual(self.plan("--team", "claude,pi,claude")[0], 0)
 
     def test_empty_status_says_how_to_start(self):
         self.assertIn("solve", self.swarm("status")[1])
@@ -161,7 +178,7 @@ class MessagesTest(Sandbox):
 
     def test_next_command_fits_the_place_the_user_is_in(self):
         self.assertEqual(flow.command_for("pi", "apply", "t"), "/swarm apply t")
-        self.assertEqual(flow.command_for("agy", "apply", "t"), "/swarm-apply t")
+        self.assertEqual(flow.command_for("agy", "apply", "t"), "/swarm-bridge:apply t")
         self.assertIn("swarm.py apply t", flow.command_for(None, "apply", "t"))
 
     def test_verdict_needs_the_word_at_the_start_of_a_line(self):

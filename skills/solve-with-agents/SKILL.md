@@ -14,7 +14,7 @@ approves it, one agent builds it in a separate git worktree, another reviews it,
   independent review. Tell them the command, for example `/swarm solve the login page logs people out`. Mention
   `/swarm demo` if they have not tried it.
 - **Read** solves with the `swarm_read` tool: `status` for every solve, `show` for a plan or result, `board` for the
-  discussion, `diff` for the change.
+  discussion, `diff` for the change, `capabilities` for the models each agent offers.
 - **Take part in a plain board topic** that you were asked to work on, with `swarm_post` (you post as `pi`) and
   `swarm_wait` (returns new posts to you). Solve topics are not plain topics: there only the user adds text, with
   `/swarm say`.

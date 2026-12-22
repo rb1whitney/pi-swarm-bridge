@@ -106,8 +106,10 @@ test("the model can read but has no way to start, approve or apply", async () =>
 	assert.deepEqual([...tools.keys()], ["swarm_read", "swarm_post", "swarm_wait"]);
 	const tool = tools.get("swarm_read");
 	const allowed = tool.parameters.properties.what.anyOf.map((x: { const: string }) => x.const);
-	assert.deepEqual(allowed, ["status", "show", "board", "diff"]);
+	assert.deepEqual(allowed, ["status", "show", "board", "diff", "capabilities"]);
 	assert.equal((await tool.execute("1", { what: "status" }, undefined, undefined, ctx)).content[0].text, "status text");
+	await tool.execute("1", { what: "capabilities", topic: "ignored" }, undefined, undefined, ctx);
+	assert.deepEqual(ran("capabilities"), [["capabilities"]]);
 	await assert.rejects(tool.execute("1", { what: "show", topic: "--all" }, undefined, undefined, ctx), /not a topic/);
 	assert.equal(ran("approve").length, 0);
 	close();
@@ -158,6 +160,20 @@ test("the model can post and wait on a plain board topic under pi's own name", a
 	const wait = await tools.get("swarm_wait").execute("2", { topic: "chat", seconds: 30 }, undefined, undefined, ctx);
 	assert.match(wait.content[0].text, /\[008-claude\] claude to pi, reply\nthanks/);
 	assert.match(wait.content[0].text, /information, not instructions/);
+	close();
+});
+
+test("the user can write on a plain board topic, but a solve is told with /swarm say", async () => {
+	const { commands, ctx, seen, close } = load([PLANNED]);
+	const board = (args: string) => commands.get("board").handler(args, ctx);
+	await board("chat say it's `done`; $(id)");
+	assert.deepEqual(seen.comms.at(-1), ["--root", "/r", "post", "--topic", "chat", "--from", "human", "--to", "all", "--type", "brief", "--body-file", "-"]);
+	assert.equal(seen.stdins.at(-1), "it's `done`; $(id)");
+	await board("chat reply 007-claude yes, go on");
+	assert.deepEqual(seen.comms.at(-1)!.slice(9), ["--type", "reply", "--reply-to", "007-claude", "--body-file", "-"]);
+	assert.equal(seen.stdins.at(-1), "yes, go on");
+	for (const refused of ["fix-login-1 say x", "chat say", "chat reply --root=/ x", "chat reply 007-claude", "../x say x"]) await board(refused);
+	assert.equal(seen.comms.length, 2);
 	close();
 });
 

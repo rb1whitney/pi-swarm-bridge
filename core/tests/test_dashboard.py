@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -115,9 +116,16 @@ class DashboardTest(Sandbox):
         self.assertEqual(self.call("POST", "/api/action", {"topic": "nope", "id": "discard"})[0], 404)
 
     def test_a_demo_can_be_started_from_an_empty_page(self):
-        code, data, _ = self.call("POST", "/api/action", {"id": "demo"})
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.base)}):
+            code, data, _ = self.call("POST", "/api/action", {"id": "demo"})
         self.assertEqual(code, 200, data)
         self.assertIn("topic=", data["out"])
+        # The demo works on in the background; its files cannot be cleaned up while it still writes them.
+        topic = re.search(r"topic=(\S+)", data["out"])[1]
+        deadline = time.monotonic() + 60
+        while self.status(topic)["is_running"] and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual(self.status(topic)["phase"], "planned")
 
 
 class BackgroundTest(Sandbox):

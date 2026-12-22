@@ -42,6 +42,17 @@ class StandaloneTest(Sandbox):
             self.assertEqual(done.returncode, 0, f"{args}: {done.stdout}{done.stderr}")
         self.assertEqual((self.repo / "new.txt").read_text(), "build 1\n")
 
+    def test_verify_notices_another_checkout_with_a_different_core(self):
+        other = self.base / "other"
+        shutil.copytree(CORE, other / "core", ignore=shutil.ignore_patterns("__pycache__"))
+        def same():
+            return subprocess.run([sys.executable, "-B", str(CORE / "verify.py"), "--same-as", str(other)],
+                                  capture_output=True, text=True)
+        self.assertEqual(same().returncode, 0)
+        (other / "core" / "flow.py").write_text("older")
+        self.assertEqual(same().returncode, 1)
+        self.assertIn(f"{other} carries another version", same().stdout)
+
     def test_no_link_leaves_the_repository(self):
         for path in files():
             if path.is_symlink():

@@ -1,11 +1,13 @@
 # Troubleshooting
 
 Start with `doctor`. It checks Python, git, the agents, the test command, the team and the board, and says what to do
-about anything missing. `doctor --live` also asks each agent for a one-word answer, which shows whether it is logged in.
+about anything missing. `doctor --live` also gives each agent of your team one
+tiny turn in an empty folder. The builder has to create a file there, so you see whether it is logged in and may edit.
 
 | You see | Do this |
 | --- | --- |
 | `Not on PATH: agy` (or `pi`, `claude`) | Install that agent, or choose a team without it: `team claude,pi` |
+| `<name> changed no files`, or doctor says it did not create the file | That agent may not edit files without asking, for example because of a company policy. Let another one build: `/swarm team claude,pi,agy` (lead, builder, reviewer). |
 | `<name> failed (exit 1)` | Run that agent once by hand in the same folder. Usually it needs a login or has run out of quota. |
 | doctor says no test command was found, or a plan says nothing will be tested | Pass one: `solve --check "npm test" ...`. Without one, nothing is tested and the result never shows READY. |
 | `it already failed before the change` | Your tests fail on your last commit, before the agents did anything. The result is still shown. |

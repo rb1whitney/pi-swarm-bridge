@@ -39,6 +39,9 @@ Then, on your own code:
 /swarm solve the 10% discount comes out wrong in checkout
 ```
 
+To choose who does what, `/swarm capabilities` lists the models each agent offers, and `/swarm team pi,claude:haiku,agy` sets the lead,
+the builder and the reviewer.
+
 Next, fix a real bug: **[the usage guide](docs/usage.md)** walks through six workflows on a small practice project, from a
 bug fix to several runs at once.
 
@@ -68,9 +71,11 @@ bug fix to several runs at once.
 | `/swarm cancel` | Stop working agents |
 | `/swarm status` | Every solve in this repository |
 | `/swarm team [a,b,c\|auto]` | Show or set who leads, builds and reviews |
+| `/swarm capabilities [agent]` | List the models each installed agent offers |
 | `/swarm doctor` | Check the setup |
 | `/swarm dashboard [--stop]` | The same view in your browser, on this machine only |
 | `/board [topic]` | Read what the agents wrote |
+| `/board <topic> say <text>` | Post on a plain board topic as you; `reply <id> <text>` answers one post |
 
 `solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--omnigent`.
 `/swarm` completes its subcommands with `tab`.
@@ -113,8 +118,15 @@ Claude gets the `sonnet` model unless you name one.
 
 ## Troubleshooting
 
-`/swarm doctor` checks everything and says what to fix. `/swarm doctor --live` also checks that each agent is logged in.
+`/swarm doctor` checks everything and says what to fix. `/swarm doctor --live` also gives each agent of
+your team one tiny turn, to see that it is logged in and that the builder may edit files.
 More in [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## Update
+
+```sh
+pi update git:github.com/rb1whitney/pi-swarm-bridge
+```
 
 ## Uninstall
 
@@ -140,6 +152,12 @@ pi -e .
 
 `npm test` type-checks against pi, runs the extension tests, and runs the core tests. `core/` is the same in all three
 plugins and works on its own: `python3 core/swarm.py --help`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Credit
+
+The idea comes from the swarm in Google Antigravity. Geneviève Huskens, Staff DevRel Engineer at Google DeepMind, talks
+about it in [How Google DeepMind Engineers Work With Coding Agents](https://www.youtube.com/watch?v=GAsBsy2cXGk) on Beyond
+Coding. This project is independent: it is not made or endorsed by Google, Anthropic or the pi project.
 
 ## License
 

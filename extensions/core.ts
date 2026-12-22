@@ -43,7 +43,7 @@ export type Core = (args: string[], cwd: string, stdin?: string, script?: "swarm
 export const swarm: Core = (args, cwd, stdin, script = "swarm") =>
 	new Promise((resolve) => {
 		const path = fileURLToPath(new URL(`../core/${script}.py`, import.meta.url));
-		const child = execFile("python3", ["-B", path, ...args], { cwd, timeout: 60_000, maxBuffer: 32 << 20 }, (error, out, stderr) => {
+		const child = execFile("python3", ["-B", path, ...args], { cwd, timeout: args.includes("--live") ? 180_000 : 60_000, maxBuffer: 32 << 20 }, (error, out, stderr) => {
 			if (error && "code" in error && error.code === "ENOENT") {
 				resolve({ ok: false, out: "", err: "python3 was not found. Swarm needs Python 3.11 or newer on PATH." });
 				return;

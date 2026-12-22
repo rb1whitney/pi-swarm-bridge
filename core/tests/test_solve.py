@@ -53,7 +53,7 @@ class PlanTest(Sandbox):
         self.assertIn("mind the tests", build)
 
     def test_notify_addresses_only_the_named_session_and_names_its_own_command(self):
-        for host, text in (("claude", "/swarm approve t1"), ("agy", "/swarm-approve t2")):
+        for host, text in (("claude", "/swarm approve t1"), ("agy", "/swarm-bridge:approve t2")):
             topic = text[-2:]
             self.swarm("solve", "x", "--topic", topic, "--host", host, "--notify", host)
             mine = [m for m in self.board(topic) if comm.addressed(m, host)]

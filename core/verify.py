@@ -3,6 +3,7 @@
 
   verify.py               check this copy against manifest.json (CI does this)
   verify.py --from DIR    take over the core of another checkout, then check it
+  verify.py --same-as DIR check that other checkouts carry this same core (repeat for more)
   verify.py --write       after changing the core here: record it as the new version
 """
 
@@ -44,6 +45,7 @@ def take(source):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--from", dest="source", type=Path)
+    ap.add_argument("--same-as", action="append", default=[], type=Path)
     ap.add_argument("--write", action="store_true")
     args = ap.parse_args()
     if args.source:
@@ -53,7 +55,10 @@ def main():
         (HERE / MANIFEST).write_text(json.dumps(listing(HERE), indent=1) + "\n", encoding="utf-8")
     different = check(HERE)
     print("core: " + (f"differs from its manifest: {', '.join(different)}" if different else "matches its manifest"))
-    return 1 if different else 0
+    others = [d for d in args.same_as if listing(d / "core") != listing(HERE)]
+    for folder in others:
+        print(f"core: {folder} carries another version")
+    return 1 if different or others else 0
 
 
 if __name__ == "__main__":

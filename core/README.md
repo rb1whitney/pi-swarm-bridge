@@ -30,4 +30,5 @@ python3 core/verify.py --write
 python3 core/verify.py --from <folder of this repository>
 ```
 
-CI fails when the folder does not match `manifest.json`.
+CI fails when the folder does not match `manifest.json`. `verify.py --same-as <folder>` compares two checkouts; the
+`core-sync` workflow does that every week for all three.
