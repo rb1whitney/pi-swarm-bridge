@@ -62,6 +62,10 @@ Answer with a number, a name such as `claude`, or your own `lead,builder,reviewe
 `claude:opus,claude:haiku,pi`. `/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve
 started by a script, and `demo`, do not ask: they use the agents that are installed.
 
+For a small bug with a clear request, you probably do not need a team: in [our first comparison](../bench/README.md), one
+agent alone was right as often, with far fewer turns. A team is for when the request leaves things open, or being wrong is
+expensive.
+
 Which team is best is a question for your own record, not for us. Start small, and add an agent when the record shows it
 helps. `/swarm stats` compares teams by how often the first build was right and you did not send it back. For a fair
 comparison, give two teams the same problem.

@@ -21,6 +21,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python3 -B core/verify.py
       - run: python3 -B -m unittest discover -s core/tests -v
+      # Starts no agent: each bug must fail its hidden tests, and its known fix must pass them.
+      - run: python3 -B bench/run.py --check
   extension:
     strategy:
       fail-fast: false
