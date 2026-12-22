@@ -164,6 +164,7 @@ class Dashboard(http.server.ThreadingHTTPServer):
                  if brief.is_file() else None, "diff": None}
         if swarm._path(name).is_file():
             run = swarm.load(name, out=lambda _: None)
+            found["brief"] = run.brief()
             if run.s["phase"] == "done" and Path(run.s["worktree"]).is_dir():
                 found["diff"] = run.diff(binary=False)[:400_000]
         return found

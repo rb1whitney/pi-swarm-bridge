@@ -12,7 +12,7 @@ const COMMANDS: Record<string, string> = {
 	approve: "build the plan",
 	change: "change the plan or the result",
 	say: "tell working agents something",
-	answer: "answer what the agents asked",
+	answer: "say who should work on it, or answer what the agents asked",
 	retro: "what the team has learned",
 	learn: "keep the lesson the retro suggests",
 	diff: "look at the result",
@@ -155,6 +155,10 @@ export function createExtension(core: Core = realCore) {
 			return act(id, text, ctx, run?.topic);
 		};
 
+		/** `/swarm change <name> <what>`: the run, when the first word is the name of one. Then the words without it. */
+		const about = (rest: string) => runs.find((r) => r.topic === /^\S*/.exec(rest)![0])?.topic ?? "";
+		const words = (rest: string) => rest.slice(about(rest).length).trim();
+
 		const open = async (ctx: ExtensionContext, tab: Tab = "overview"): Promise<void> => {
 			if (ctx.mode !== "tui") {
 				const run = current();
@@ -189,11 +193,13 @@ export function createExtension(core: Core = realCore) {
 			}
 			const [said, ok] = await act(choice.id, text, ctx, topic);
 			ctx.ui.notify(said, ok ? "info" : "error");
+			// After an answer the core did not understand, the choices have to be in sight again.
+			if (!ok && choice.id === "answer") return open(ctx);
 			if (ok && !["discard", "apply"].includes(choice.id) && !said.startsWith("No swarm")) return open(ctx);
 		};
 
 		pi.registerCommand("swarm", {
-			description: "Have pi, Claude Code and Antigravity solve a problem together",
+			description: "Have pi, Claude Code, Antigravity and Codex solve a problem together",
 			getArgumentCompletions: (prefix) => {
 				// Offering what is already typed would make Enter accept the suggestion instead of running the command.
 				if (/\s/.test(prefix) || prefix in COMMANDS) return null;
@@ -229,7 +235,7 @@ export function createExtension(core: Core = realCore) {
 					case "approve": case "apply": case "cancel": case "discard": case "learn":
 						return tell(await command(sub, "", ctx, rest));
 					case "change": case "say": case "answer":
-						return tell(await command(sub, rest, ctx, ""));
+						return tell(await command(sub, words(rest), ctx, about(rest)));
 					case "diff":
 						focus = rest || (runs.find((r) => r.phase === "done")?.topic ?? "");
 						return focus ? open(ctx, "diff") : ctx.ui.notify("Nothing here is finished.", "warning");

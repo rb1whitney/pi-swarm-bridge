@@ -1,5 +1,6 @@
 """What the runs on this machine say about each agent: turns, time, failures, reviews, and what the user did next."""
 
+import hashlib
 import statistics
 
 import env
@@ -9,9 +10,11 @@ JOBS = ("talk", "build", "review", "retro")
 
 
 def pack(state):
-    """One run for other tools, without the problem, the plan or any code."""
-    keys = ("topic", "repo", "started", "phase", "check_before", "check_exit", "review", "attempts")
-    return {**{k: state.get(k) for k in keys}, "demo": bool(state.get("demo")),
+    """One run for other tools, without the problem, the plan or any code. The run's name has words of the problem in
+    it, and the repository's path says who and what, so both are only a mark that tells one from another."""
+    marks = {k: hashlib.sha256(str(state.get(k)).encode()).hexdigest()[:10] for k in ("topic", "repo")}
+    keys = ("started", "phase", "check_before", "check_exit", "review", "attempts")
+    return {**marks, **{k: state.get(k) for k in keys}, "demo": bool(state.get("demo")),
             "team": [{k: m[k] for k in ("name", "kind", "model", "role")} for m in state["team"]],
             "turns": state["turns"], "rounds": state.get("rounds", []), "changes": state.get("changes", []),
             **{k: state.get(k) for k in ("asked", "opinions", "lessons_used")}}
@@ -139,7 +142,8 @@ def report(found, demos=False):
                                   *notes])
     finished = sum(bool(s.get("rounds")) for s in states)
     if finished < FEW:
-        notes.insert(0, f"Only {count(finished, 'finished run')}: too few to rank the agents.")
+        some = f"Only {count(finished, 'finished run')}" if finished else "No finished run yet"
+        notes.insert(0, f"{some}: too few to rank the agents.")
     head = f"{count(len(states), 'run')}, {finished} built and reviewed"
     parts = [[head], table(states), reviews(states), team(states), teams(states),
              yours(states), notes]

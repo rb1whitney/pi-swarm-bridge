@@ -190,8 +190,17 @@ test("the model cannot speak as the user or into a solve", async () => {
 	close();
 });
 
+test("the run's name may come first, as status prints it, and is not part of the words", async () => {
+	const asking = { ...PLANNED, phase: "asking", label: "waiting for your answer", actions: offered({ phase: "asking" }, false) };
+	const { swarm, ran, close } = load([{ ...asking, topic: "newer-1" }, { ...asking, topic: "older-1" }], (args) => (args[0] === "answer" ? { out: "" } : undefined));
+	await swarm("answer older-1 3");
+	await swarm("answer 2");
+	assert.deepEqual(ran("answer").map((c) => c[1]), ["older-1", "newer-1"]);
+	close();
+});
+
 test("one agent instead of a swarm puts the request in the editor and does not send it", async () => {
-	const asking = { ...PLANNED, phase: "asking", label: "has questions for you", actions: offered({ phase: "asking" }, false) };
+	const asking = { ...PLANNED, phase: "asking", label: "waiting for your answer", actions: offered({ phase: "asking" }, false) };
 	const said = (args: string[]) => (args[0] === "answer" ? { out: `No swarm: nobody was started.\n\n${RUN.brief}` } : undefined);
 	const { seen, swarm, close } = load([asking], said);
 	assert.match((await swarm("answer 1"))![0], /press Enter to give it to pi/);

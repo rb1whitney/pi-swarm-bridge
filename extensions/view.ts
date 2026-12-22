@@ -152,7 +152,8 @@ export class SwarmView implements Component {
 		}
 		const body = this.body(run, inner);
 		const offered = choices(run, this.source.start());
-		const notes = offered.filter((a) => a.enabled && a.note).map((a) => th.fg("warning", a.note!));
+		const notes = offered.filter((a) => a.enabled && a.note)// In full: a note can be a lesson that every agent will follow once the user presses the key.
+			.flatMap((a) => wrapTextWithAnsi(th.fg("warning", clean(a.note!)), inner));
 		const room = Math.max(3, this.rows() - head.length - 6 - notes.length);
 		this.scroll = Math.min(this.scroll, Math.max(0, body.length - room));
 		const shown = body.slice(this.scroll, this.scroll + room);

@@ -59,21 +59,26 @@ You have these agents and models (the newest of each; `capabilities` lists all):
   claude  haiku (small), sonnet (medium), opus (large)
   agy     gemini-4-neon-(low|medium|high), claude-opus-5-5-(low|medium|high)
   codex   gpt-6.3-astra, gpt-6.2-sol, gpt-6-luna (billed per use)
-Some ways to start:
+  (low|high) means pick one, as in name-high.
+
+A team takes about 7 agent turns for a small fix; one agent takes 1.
+You see the plan before anything is built. Some ways to start:
   1. none
      no swarm, for a small, clear fix
   2. claude:sonnet,claude:sonnet,claude:opus
-     only claude: one login
+     only claude: sonnet plans and builds, opus reviews
   3. claude:sonnet,agy:gemini-4-neon-medium
      another model writes it: claude plans and reviews, agy builds
   4. claude:sonnet,claude:sonnet,agy:gemini-4-neon-medium
      another model checks it: claude plans and builds, agy reviews
 ```
 
-Answer with a number, or write your own as `planner,builder,reviewer`, such as `claude:opus,codex:gpt-6.2-sol`.
+Answer with a number, or write your own as `lead,builder,reviewer`, such as `claude:opus,codex:gpt-6.2-sol`. The
+lead plans; with two names it also reviews.
 
 These are places to start, not advice: which agent is good at what changes with every model. With `none`, nobody is
-started and your request goes back into the prompt, for you to send. Any other answer is kept for next time.
+started and your request goes back into the prompt, for you to send. Any other answer is kept for all your repositories once
+the team has made a plan.
 `/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve started by a script, and
 `demo`, do not ask: they use up to three of the agents that are installed.
 

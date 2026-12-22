@@ -49,13 +49,13 @@ Start `pi` in that folder. Check your setup:
 ```
 
 The agents use your own accounts, so each run costs what those agents cost. To keep practice cheap, pick small models. The
-order is lead, builder, reviewer, and the choice is saved for this repository:
+order is lead, builder, reviewer, and the choice is saved for all your repositories:
 
 ```text
 /swarm team claude:haiku,claude:haiku,claude:haiku
 ```
 
-`/swarm team auto` goes back to a mix of the agents you have installed.
+`/swarm team auto` forgets it, and the next solve asks who should work on it. A solve also asks when you never set a team.
 
 ## Workflow 1: fix a bug
 
@@ -140,7 +140,7 @@ The page shows every run in this repository, with the same choices. It is served
 
 ## Workflow 7: answer before they plan
 
-The first solve shows your agents and their models and asks who should work on it. Answer with a number, `none` for no
+With no team saved, a solve shows your agents and their models and asks who should work on it. Answer with a number, `none` for no
 swarm, or who plans, builds and reviews:
 
 ```text

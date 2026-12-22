@@ -1,6 +1,7 @@
 # Does a team beat one agent?
 
-`run.py` gives the same bugs to different teams and lets hidden tests judge the result. The agents never see those tests.
+`run.py` gives the same bugs to different teams and lets hidden tests judge the result. The agents are not given those tests,
+though an agent that went looking on your disk could find them.
 
 ```sh
 python3 bench/run.py --check     # the bugs themselves, no agent and no cost
@@ -8,7 +9,8 @@ python3 bench/run.py --tricky claude:haiku claude:haiku,claude:haiku,claude:sonn
 ```
 
 A name without a comma is one agent alone: it gets the request and edits the files. A name with commas is a team, and goes
-through a whole solve. This uses your logins and your quota.
+through a whole solve. This uses your logins and your quota, and it runs the code the agents
+write as you, without a sandbox.
 
 ## What we saw
 

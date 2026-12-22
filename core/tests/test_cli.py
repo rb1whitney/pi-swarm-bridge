@@ -32,7 +32,9 @@ class TeamTest(Sandbox):
     def test_saved_team_is_used_until_auto(self):
         self.swarm("team", "agy,claude:haiku")
         self.assertEqual(env.describe(env.choose_team()), "agy-lead, claude-builder [haiku]")
-        self.assertIn("pi-builder", self.swarm("team", "auto")[1])
+        out = self.swarm("team", "auto")[1]
+        self.assertIn("not chosen yet", out)
+        self.assertNotIn("pi-builder", out)
 
     def test_claude_never_runs_on_the_default_model_unasked(self):
         self.assertEqual(env.parse_team("claude,pi")[0]["model"], "sonnet")

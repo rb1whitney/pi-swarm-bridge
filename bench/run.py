@@ -5,7 +5,8 @@
     python3 bench/run.py claude:haiku claude:haiku,claude:haiku,agy --runs 3
 
 One agent alone (no comma) gets the request and edits the files, nothing more. A team goes through a whole solve. Every
-run has its own folder, board and settings. It uses your logins and your quota.
+run has its own folder, board and settings. It uses your logins and your quota,
+and it runs the code the agents write, as you and without a sandbox.
 """
 
 import argparse
@@ -52,7 +53,8 @@ def judge(case, folder):
     with tempfile.TemporaryDirectory(prefix="bench-hidden-") as tmp:
         (Path(tmp) / "test_hidden.py").write_text(case["hidden"], encoding="utf-8")
         r = sh([sys.executable, "-B", "-m", "unittest", "-v", "test_hidden"], tmp, timeout=60,
-               env={**CLEAN, "PYTHONPATH": f"{tmp}{os.pathsep}{folder}"})
+               env={**{k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}, "PYTHONDONTWRITEBYTECODE": "1",
+                    "PYTHONPATH": f"{tmp}{os.pathsep}{folder}"})
     bad = [line.split()[0] for line in r.stderr.splitlines() if line.endswith(("... FAIL", "... ERROR"))]
     return r.returncode == 0, bad
 

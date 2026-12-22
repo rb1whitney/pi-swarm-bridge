@@ -18,13 +18,15 @@ logins. Knowing what that means helps you decide what to give it.
 - **Agents are asked, not forced, to stay read-only while they talk.** Claude, agy and Codex are started in read-only
   modes. pi
   is given read-only tools, but a pi provider that brings its own tools (pi-antigravity does) can still write. Files
-  that change while the agents only talk are put back before the build, and a change during the review voids the
+  that change while the agents only talk are put back before the build, the summary names any that change again, and a change during the review voids the
   review. All of this happens inside the worktree.
 - **This plugin does not sandbox agents.** They run as you and can read what you can read. The builder can edit files.
   Claude, pi and agy are not given a shell, but some providers have their own tools. Codex works through a shell in its
-  own sandbox: read-only while it talks, and the worktree and temporary folders while it builds. Tool servers from your
-  Codex settings stay on. Run solves only in repositories and with agents you trust.
-- **The problem you type is passed as data.** It reaches the agents over standard input, never inside a shell command.
+  own sandbox: read-only while it talks, and the worktree and temporary folders while it builds. Rules you
+  saved for Codex are ignored there, because they could step outside the sandbox. Tool servers from your Codex settings
+  stay on. The test command runs the code the builder wrote as you, without any sandbox. Run solves only in repositories and with agents you trust.
+- **The problem you type is passed as data**, never inside a shell command. Claude and Codex get it over standard input.
+  pi and agy only take it as an argument, which other accounts on the same computer may see while the turn runs.
 - **The board is plain text on your disk**, in `.agent/comm` of the repository (ignored by git). Do not paste secrets into
   a problem or a remark.
 - **The dashboard listens on this machine only.** It binds to `127.0.0.1`, answers only requests carrying the random

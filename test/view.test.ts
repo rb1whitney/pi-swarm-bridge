@@ -51,13 +51,13 @@ test("the first look explains itself and offers a safe try", () => {
 });
 
 test("questions wait for an answer, and a suggested lesson can be kept", () => {
-	const asking = show({ ...RUN, phase: "asking", label: "has questions for you", is_running: false, summary: "The agents want to know:\n- Keep the old name?", actions: offered({ phase: "asking" }, false) });
+	const asking = show({ ...RUN, phase: "asking", label: "waiting for your answer", is_running: false, summary: "The agents want to know:\n- Keep the old name?", actions: offered({ phase: "asking" }, false) });
 	assert.match(asking.text(), /Keep the old name\?/);
 	asking.view.handleInput("r");
 	assert.deepEqual(asking.chosen, ["answer"]);
 	const lesson = { who: "reviewer", text: "Do not reject what you cannot check." };
 	const done = show({ ...DONE, actions: offered({ phase: "done", lesson }, false) });
-	assert.match(done.text(140), /Blameless retro suggests, for the reviewer: Do not reject/);
+	assert.match(done.text(140), /Blameless retro suggests, for the reviewer, in every project: Do not reject/);
 	done.view.handleInput("l");
 	assert.deepEqual(done.chosen, ["learn"]);
 });

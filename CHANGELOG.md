@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
   reaches the agents only if you keep it with `learn`. `retro` lists what the team has learned.
 - `stats` shows how each agent has done so far: turns, time, failures, how often the review sent work back, and what you
   changed or dropped. `--json` gives every turn to other tools.
+- The team question understands more answers, such as `claude only`, says what a team costs, and refuses a model the agent does
+  not list. A team is saved only after it has made a plan.
+- `/swarm answer`, `change` and `say` accept the run's name first, as `status` prints it.
+- Lessons are shown in full before you keep them, with how far they reach. Text that hides or turns around is removed.
+- Your request is kept with the run, and the agents read it from there.
+- Files that agents change while they only talk are all put back. The summary names any that change again.
+- `stats --json` no longer holds the run's name or the repository's path.
 - A note when the builder and the reviewer run the same model, also when it is behind two different agents.
 
 ## [0.1.0] - 2026-12-22

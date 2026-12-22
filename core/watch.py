@@ -287,7 +287,9 @@ class View:
         if run:
             head.append(cut(f"{clean(run['title'])}"))
             head.append(cut("   ".join(f"[{TAB_NAMES[t]}]" if t == self.tab else TAB_NAMES[t] for t in self.tabs())))
-        notes = [cut(f"! {a['note']}") for a in self.offered() if a["enabled"] and a.get("note")]
+        # In full: a note can be a lesson that every agent will follow once the user presses the key.
+        notes = [line for a in self.offered() if a["enabled"] and a.get("note")
+                 for line in self._wrap(f"! {a['note']}", width)]
         foot = notes + self._wrap(self.keys(), width)
         if self.asking:
             foot += [cut(self.asking["input"]), cut(f"> {self.typed}_  (enter sends, esc gives up)")]

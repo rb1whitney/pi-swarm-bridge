@@ -537,9 +537,13 @@ def _age_seconds(ts_str):
     return (datetime.now().astimezone() - ts).total_seconds()
 
 
+# Marks that turn text around or hide in it, so that what a person reads is not what is stored.
+HIDDEN = "\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f"
+
+
 def _printable(text, limit=512):
     """Strip control characters (incl. ANSI/OSC escapes' ESC) from unsigned text shown to people or models."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", str(text))[:limit]
+    return re.sub(rf"[\x00-\x1f\x7f-\x9f{HIDDEN}]", "", str(text))[:limit]
 
 
 def _format_age(ts_str):

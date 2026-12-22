@@ -28,7 +28,8 @@ class SameModelTest(Sandbox):
 
     def test_it_is_said_where_a_team_is_chosen_and_before_building(self):
         team = "pi,claude:haiku,agy:claude-haiku-5-5-low"
-        self.assertIn("both run Claude Haiku", self.swarm("team", team)[1])
+        with mock.patch.dict(os.environ, {"SWARM_TEAM": team}):
+            self.assertIn("both run Claude Haiku", self.swarm("team")[1])
         code, out, _ = self.swarm("doctor", "--team", team)
         self.assertEqual(code, 0)
         self.assertIn("both run Claude Haiku", out)
@@ -98,6 +99,8 @@ class RecordTest(Sandbox):
         self.assertEqual(len(json.loads(text)["runs"][0]["turns"]), 4)
         self.assertNotIn("it is broken", text)
         self.assertNotIn("PLAN body", text)
+        self.assertNotIn(str(self.repo), text)
+        self.assertNotIn('"t1"', text)
 
     def test_a_review_that_never_objects_is_questioned(self):
         runs = [{"turns": [], "team": [], "phase": "done", "rounds": [{"check_exit": 0, "review": "PASS"}]}] * 10

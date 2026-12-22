@@ -3,9 +3,12 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import textwrap
 from pathlib import Path
 
 import comm
@@ -96,7 +99,8 @@ def parse_team(text):
         raise comm.CommError("A team is 2 to 5 agents, for example: claude,pi,agy")
     team = []
     for part, role in zip(parts, ROLES, strict=False):
-        kind, _, model = part.partition(":")
+        kind, _, model = (s.strip() for s in part.partition(":"))
+        kind = kind.lower()
         if kind not in KINDS:
             raise comm.CommError(f"Unknown agent '{comm._printable(kind)}'. Choose from {', '.join(KINDS)}.")
         model = model or DEFAULT_MODELS.get(kind)
@@ -123,7 +127,8 @@ def spec(team):
     return ",".join(m["kind"] + (f":{m['model']}" if m["model"] else "") for m in team)
 
 
-NOBODY = ("none", "no swarm", "alone")
+NOBODY = ("none", "no", "no swarm", "alone", "nobody")
+TEAM_EXAMPLE = "claude:opus,claude:sonnet"
 
 
 def pays_per_use(kind):
@@ -131,8 +136,10 @@ def pays_per_use(kind):
     if kind != "codex" or not shutil.which(kind):
         return False
     try:
-        r = subprocess.run([kind, "login", "status"], capture_output=True, text=True, timeout=10,
-                           stdin=subprocess.DEVNULL)
+        # An empty folder: the repository's own settings have no say in the answer.
+        with tempfile.TemporaryDirectory(prefix="swarm-login-") as folder:
+            r = subprocess.run([kind, "login", "status"], cwd=folder, capture_output=True, text=True, timeout=10,
+                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False
     return "api key" in (r.stdout + r.stderr).lower()
@@ -162,7 +169,7 @@ def newest(models):
     return [(name, efforts) for _, name, efforts in found.values()]
 
 
-def model_lines(kind, models, most=5):
+def model_lines(kind, models, most=4):
     """The models to pick from, newest of each line only. pi's come per provider: `provider/: model, model`."""
     if kind == "claude":
         return ["haiku (small), sonnet (medium), opus (large)"]
@@ -188,10 +195,15 @@ def who_is_here(host, models):
     paid = {k for k in have if pays_per_use(k)}
     lines = ["You have these agents and models (the newest of each; `capabilities` lists all):"]
     for kind in have:
-        first, *rest = model_lines(kind, models.get(kind))
-        lines += [f"  {kind:<7} {first}{' (billed per use)' if kind in paid else ''}",
-                  *(f"  {'':<7} {r}" for r in rest)]
-    options = [("none", "no swarm, for a small, clear fix"), (everywhere(me), f"only {me}: one login")]
+        found = model_lines(kind, models.get(kind))
+        found[0] += " (billed per use)" if kind in paid else ""
+        for i, text in enumerate(found):
+            lines += textwrap.wrap(text, 78, initial_indent=f"  {'' if i else kind:<7} ", subsequent_indent=" " * 12,
+                                   break_on_hyphens=False)
+    if any("|" in line for line in lines):
+        lines.append("  (low|high) means pick one, as in name-high.")
+    only = "sonnet plans and builds, opus reviews" if me == "claude" else "one login"
+    options = [("none", "no swarm, for a small, clear fix"), (everywhere(me), f"only {me}: {only}")]
     # Someone with models of their own before pi, which often runs the same ones, and before one that costs extra.
     others = sorted((k for k in have if k != me), key=lambda k: (k in paid, k == "pi"))
     if others:
@@ -202,11 +214,12 @@ def who_is_here(host, models):
         mine = spec(parse_team(f"{me},{me}")).split(",")[0]  # with its default model, if there is one
         options += [(f"{mine},{other}", f"another model writes it: {me} plans and reviews, {k} builds"),
                     (f"{mine},{mine},{other}", f"another model checks it: {me} plans and builds, {k} reviews")]
-    lines += ["Some ways to start:"]
+    lines += ["", "A team takes about 7 agent turns for a small fix; one agent takes 1.",
+              "You see the plan before anything is built. Some ways to start:"]
     lines += [f"  {i}. {team}\n     {what}" for i, (team, what) in enumerate(options, 1)]
-    slash = next((m for m in models.get("pi") or [] if "pi" in have), None)
-    lines += ["Answer with a number, or write your own as planner,builder,reviewer. Each is an agent, or agent:model"
-              + (f", such as pi:{slash}." if slash else ".")]
+    lines += ["Answer with a number, or write your own as lead,builder,reviewer. The lead plans;",
+              f"with two names it also reviews. Each is an agent or agent:model, "
+              f"such as {TEAM_EXAMPLE if me == 'claude' else me}."]
     return lines, [team for team, _ in options]
 
 
@@ -274,7 +287,8 @@ def find_check(top):
         if has_pytest:
             return f"{python} -m pytest -q"
         if not uses_pytest and any(top.glob("test*/test_*.py")):
-            return f"{python} -m unittest discover -s {next(top.glob('test*/test_*.py')).parent.name}"
+            folder = next(top.glob("test*/test_*.py")).parent.name
+            return f"{python} -m unittest discover -s {shlex.quote(folder)}"
         return None
     try:
         makefile = (top / "Makefile").read_text(encoding="utf-8", errors="replace")
@@ -283,9 +297,18 @@ def find_check(top):
     return "make test" if any(line.startswith("test:") for line in makefile.splitlines()) else None
 
 
+PACKAGES = ("node_modules", ".venv", "venv")
+
+
+def is_package_link(top, worktree, name):
+    """The link that link_dependencies made, still pointing where it did."""
+    link = Path(worktree) / name
+    return name in PACKAGES and link.is_symlink() and link.resolve() == (Path(top) / name).resolve()
+
+
 def link_dependencies(top, worktree):
     """A fresh worktree has no installed packages, so most test commands would fail before testing anything."""
-    for name in ("node_modules", ".venv", "venv"):
+    for name in PACKAGES:
         source, target = Path(top) / name, Path(worktree) / name
         if source.is_dir() and not target.exists() and not git(top, "ls-files", "--", name).strip():
             target.symlink_to(source, target_is_directory=True)
@@ -335,8 +358,9 @@ def doctor(cwd, host=None, team=None):
     if have:
         try:
             chosen = choose_team(team, host)
-            add("ok", "team", describe(chosen))
-            if same_model(chosen):
+            asks = not (team or saved_team())
+            add("ok", "team", "not chosen yet; the next solve asks" if asks else describe(chosen))
+            if not asks and same_model(chosen):
                 add("warn", "models", same_model(chosen))
         except comm.CommError as exc:
             add("fail", "team", str(exc))

@@ -1,5 +1,6 @@
 """How one agent takes one turn: a one-shot command by default, or a session on a local Omnigent server."""
 
+import difflib
 import json
 import os
 import re
@@ -96,7 +97,8 @@ class CliBackend:
         elif kind == "codex":
             # `apps` are connections to outside services, which a turn has no use for.
             cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "--disable", "apps",
-                   "--sandbox", "workspace-write" if write else "read-only"]
+                   # A saved rule such as "always allow make" would run outside the sandbox.
+                   "--ignore-rules", "--sandbox", "workspace-write" if write else "read-only"]
         else:
             cmd = ["agy", "--mode", "accept-edits" if write else "plan", "--print-timeout", f"{TURN_SECONDS}s"]
         if model:
@@ -114,6 +116,10 @@ class CliBackend:
         code, out, err = run(cmd, cwd, seconds, stdin, env)
         if code != 0 or not out.strip():
             detail = (err.strip() or out.strip() or "no output").splitlines()[-1]
+            if member.get("model") and re.search(r"model", detail, re.I):
+                raise comm.CommError(
+                    f"{member['name']} failed: {comm._printable(detail)}. Does {member['kind']} have a model named "
+                    f"{member['model']}? `capabilities` lists them, and `team` sets another team for the next solve.")
             raise comm.CommError(
                 f"{member['name']} failed (exit {code}): {comm._printable(detail)}. "
                 f"Does `{member['kind']}` answer when you run it yourself?")
@@ -166,6 +172,21 @@ def capabilities(kind, seconds=LIST_SECONDS):
     models = parse(out) if code == 0 else []
     why = None if models else comm._printable(((err.strip() or out.strip() or "no output").splitlines())[-1], 200)
     return {"models": models, "source": "live", "error": why}
+
+
+def unknown_model(member):
+    """What is wrong with this model name, or None. Only an agent that lists its models can be asked."""
+    model = member["model"]
+    if not model or member["kind"] not in LISTS:
+        return None
+    known = capabilities(member["kind"], 10)["models"]
+    # pi also takes a name without its provider, and a thinking level after a colon.
+    if not known or any(model in (k, k.rpartition("/")[2]) or model.startswith(f"{k}:") for k in known):
+        return None
+    near = difflib.get_close_matches(model, known, 1, 0.5)
+    return (f"{member['kind']} does not list a model named {comm._printable(model)}."
+            + (f" Did you mean {member['kind']}:{near[0]}?" if near else "")
+            + f" `capabilities {member['kind']}` shows them all.")
 
 
 def try_out(member, write):

@@ -12,7 +12,7 @@ import env
 
 CAP = 20
 LENGTH = 240
-WHO = {"project": "everyone in this project", "team": "the whole team", "lead": "the lead", "builder": "the builder",
+WHO = {"project": "everyone", "team": "the whole team", "lead": "the lead", "builder": "the builder",
        "reviewer": "the reviewer"}
 _LINE_RE = re.compile(rf"\W*({'|'.join(WHO)})\W*:\W*(\w.*)", re.I)
 
@@ -34,6 +34,12 @@ def parse(text):
         if found:
             return found.group(1).lower(), comm._printable(found.group(2).strip().rstrip("*_ "), LENGTH)
     return None
+
+
+def suggestion(lesson):
+    """The whole lesson and how far it reaches, because that is what the user says yes to."""
+    where = "this project" if lesson["who"] == "project" else "every project"
+    return f"Blameless retro suggests, for {WHO[lesson['who']]}, in {where}: {lesson['text']}"
 
 
 def read(where):
