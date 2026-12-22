@@ -123,8 +123,7 @@ def spec(team):
     return ",".join(m["kind"] + (f":{m['model']}" if m["model"] else "") for m in team)
 
 
-ALONE = "one agent, no swarm"
-ALONE_WHY = "best for a small bug with a clear request. Nobody is started and your request goes to one agent, as usual"
+NOBODY = ("none", "no swarm", "alone")
 
 
 def pays_per_use(kind):
@@ -139,23 +138,76 @@ def pays_per_use(kind):
     return "api key" in (r.stdout + r.stderr).lower()
 
 
-def team_options(host=None):
-    """[(team, who does what)], smallest first. Which is best changes with every model, so none is called that."""
+def everywhere(kind):
+    """The team that one agent makes by itself. Claude offers more than one model without any setup, so it uses two."""
+    return "claude:sonnet,claude:sonnet,claude:opus" if kind == "claude" else f"{kind},{kind},{kind}"
+
+
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_RE = re.compile(rf"-({'|'.join(EFFORTS)})$")
+
+
+def newest(models):
+    """[(name, [efforts])]: the newest of each model line, in the agent's own order; `-high` and the like together."""
+    found = {}
+    for full in models:
+        effort = EFFORT_RE.search(full)
+        name = full[:effort.start()] if effort else full
+        line, version = re.sub(r"\d+", "", name).strip("-."), [int(n) for n in re.findall(r"\d+", name)]
+        line = re.sub(r"[-.]{2,}", "-", line)
+        if line not in found or version > found[line][0]:
+            found[line] = (version, name, [])
+        if effort and found[line][1] == name:
+            found[line][2].append(effort.group(1))
+    return [(name, efforts) for _, name, efforts in found.values()]
+
+
+def model_lines(kind, models, most=5):
+    """The models to pick from, newest of each line only. pi's come per provider: `provider/: model, model`."""
+    if kind == "claude":
+        return ["haiku (small), sonnet (medium), opus (large)"]
+    if not models:
+        return ["its own default (it gave no list)"]
+    groups = {}
+    for name, efforts in newest(models):
+        provider, _, short = name.rpartition("/")
+        efforts = sorted(efforts, key=EFFORTS.index)
+        groups.setdefault(provider, []).append(
+            f"{short}-({'|'.join(efforts)})" if len(efforts) > 1 else "-".join([short, *efforts]))
+    out = [(f"{provider}/: " if provider else "") + ", ".join(names[:most])
+           + (f", and {len(names) - most} more" if len(names) > most else "") for provider, names in groups.items()]
+    return out[:4] + ([f"and {len(out) - 4} more providers"] if len(out) > 4 else [])
+
+
+def who_is_here(host, models):
+    """(lines, teams): the agents and models there are, and a few teams to start from. The user decides."""
     have = installed()
     if not have:
-        return []
+        return [], []
     me = host if host in have else have[0]
-    others = [k for k in have if k != me]
-    cost = {k: " (billed per use)" if pays_per_use(k) else "" for k in have}
-    alone = "claude:sonnet,claude:sonnet,claude:opus" if me == "claude" else f"{me},{me},{me}"
-    found = [(alone, f"{me} does everything{cost[me]}; " + ("another Claude model reviews" if me == "claude" else
-                                                          "one model in every role, unless you name others"))]
-    found += [(f"{me},{k}", f"{me} plans and reviews, {k} builds{cost[k]}") for k in others]
-    found += [(f"{me},{me},{k}", f"{me} plans and builds, {k} reviews{cost[k]}") for k in others]
-    if len(others) > 1:
-        found.append((",".join([me, *others]), f"everyone{''.join(cost.values())}. The most opinions, and the longest "
-                                               "wait"))
-    return [(spec(parse_team(team)), why) for team, why in found]
+    paid = {k for k in have if pays_per_use(k)}
+    lines = ["You have these agents and models (the newest of each; `capabilities` lists all):"]
+    for kind in have:
+        first, *rest = model_lines(kind, models.get(kind))
+        lines += [f"  {kind:<7} {first}{' (billed per use)' if kind in paid else ''}",
+                  *(f"  {'':<7} {r}" for r in rest)]
+    options = [("none", "no swarm, for a small, clear fix"), (everywhere(me), f"only {me}: one login")]
+    # Someone with models of their own before pi, which often runs the same ones, and before one that costs extra.
+    others = sorted((k for k in have if k != me), key=lambda k: (k in paid, k == "pi"))
+    if others:
+        k = others[0]
+        names = [n if not e else f"{n}-{'medium' if 'medium' in e else e[0]}" for n, e in newest(models.get(k) or [])]
+        differs = [n for n in names if me != "claude" or not (model_name({"model": n}) or "").startswith("Claude")]
+        other = f"{k}:{(differs or names)[0]}" if names else k
+        mine = spec(parse_team(f"{me},{me}")).split(",")[0]  # with its default model, if there is one
+        options += [(f"{mine},{other}", f"another model writes it: {me} plans and reviews, {k} builds"),
+                    (f"{mine},{mine},{other}", f"another model checks it: {me} plans and builds, {k} reviews")]
+    lines += ["Some ways to start:"]
+    lines += [f"  {i}. {team}\n     {what}" for i, (team, what) in enumerate(options, 1)]
+    slash = next((m for m in models.get("pi") or [] if "pi" in have), None)
+    lines += ["Answer with a number, or write your own as planner,builder,reviewer. Each is an agent, or agent:model"
+              + (f", such as pi:{slash}." if slash else ".")]
+    return lines, [team for team, _ in options]
 
 
 def choose_team(text=None, host=None):
@@ -174,7 +226,7 @@ def model_name(member):
     claude = re.search(r"opus|sonnet|haiku|fable|mythos", text)
     if claude:
         return f"Claude {claude.group().capitalize()}"
-    return re.sub(r"-(minimal|low|medium|high|xhigh|max)$", "", text)
+    return EFFORT_RE.sub("", text)
 
 
 def same_model(team):

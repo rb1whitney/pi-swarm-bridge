@@ -136,7 +136,8 @@ def actions(state, running):
     if running:
         return [action("say", "Tell them", "s", input="What should they know?"), action("cancel", "Cancel", "x")]
     if phase == "asking":
-        return [action("answer", "Answer", "r", primary=True, input="What should they know?"), discard]
+        ask = "Who should work on it?" if state.get("choosing") else "What should they know?"
+        return [action("answer", "Answer", "r", primary=True, input=ask), discard]
     lesson = state.get("lesson")
     # The suggestion is the note, so every screen shows it, and doing nothing leaves it out.
     learn = [action("learn", "Keep the lesson", "l", note=f"Blameless retro suggests, for "
@@ -233,8 +234,8 @@ def start(problem, top, root, args):
     team = env.choose_team(args.team, args.host)
     # Asked once, by a run a person is sitting in front of. A script or a demo gets the agents that are there.
     person = args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
-    options = env.team_options(args.host) if person and args.func is cmd_solve and not (args.team or env.saved_team()) \
-        else []
+    ask, teams = look_around(args.host) if person and args.func is cmd_solve and not (args.team or env.saved_team()) \
+        else ([], [])
     backend = agents.backend("omnigent" if args.omnigent else "cli")
     backend.check(team)
     topic = args.topic or slug(problem)
@@ -248,7 +249,7 @@ def start(problem, top, root, args):
               file=sys.stderr)
     env.git(top, "worktree", "add", "-q", "-b", f"solve/{topic}", str(worktree), base)
     env.link_dependencies(top, worktree)
-    if not options:
+    if not ask:
         comm.lead(tdir, "claim", team[0]["name"])
     title = comm._printable(next(line for line in problem.splitlines() if line.strip()).strip(), 80)
     now = time.time()
@@ -258,38 +259,40 @@ def start(problem, top, root, args):
         "notify": args.notify, "phase": "discussing", "step": "starting", "started": now, "updated": now,
         "sessions": {}, "objections": {}, "noise": [], "turns": [], "demo": args.func is cmd_demo,
     }, path, backend)
-    if options:
-        run.s.update(phase="asking", step="waiting for you", choosing=[env.ALONE, *(t for t, _ in options)],
-                     questions=[f"{env.ALONE}: {env.ALONE_WHY}.",
-                                *(f"{t}: {why}{so_far(t)}" for t, why in options)])
+    if ask:
+        run.s.update(phase="asking", step="waiting for you", choosing=teams, questions=ask)
     run.save()
     run.post("swarm", "brief", f"PROBLEM\n{problem}\n\nCHECK: {check or 'none'}")
     comm._atomic_write(comm._topic_dir(root, topic) / BRIEF, problem + "\n")
     if not args.background:
-        who = "" if options else f"Team:  {env.describe(team)}\n"
+        who = "" if ask else f"Team:  {env.describe(team)}\n"
         print(f"{title}\nTopic: {topic}\n{who}Check: {check or 'none'}\n", flush=True)
     return run
 
 
-def so_far(team):
-    runs_, good = record.by_team([s for s in runs(None, everywhere=True) if not s.get("demo")]).get(team, (0, 0))
-    return f". So far right on the first build {good} of {runs_}" if runs_ else ""
+def look_around(host):
+    """What the user can choose from. A slow agent is shown without its list, so the question never waits long."""
+    kinds = env.installed()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(kinds))) as pool:
+        found = pool.map(lambda k: agents.capabilities(k, 10)["models"], kinds)
+        return env.who_is_here(host, dict(zip(kinds, found, strict=True)))
 
 
 def take_team(run, text):
     """The user's pick becomes the run's team and the saved one. False if they want no team for this problem."""
-    options = run.s["choosing"]
-    text = text.strip().rstrip(".")
-    pick = options[int(text) - 1] if text.isdecimal() and 1 <= int(text) <= len(options) else text
-    if pick.lower() in (env.ALONE, "one agent", "no swarm", "alone"):
+    pick = text.strip().rstrip(".")
+    teams = run.s["choosing"]
+    if pick.isdecimal() and 1 <= int(pick) <= len(teams):
+        pick = teams[int(pick) - 1]
+    if pick.lower() in env.NOBODY:
         # Not saved: it is about this problem, and the next one may need a team.
         problem = (comm._topic_dir(run.s["root"], run.topic) / BRIEF).read_text(encoding="utf-8").strip()
         cleanup(run)
-        run.save(phase="discarded", step=env.ALONE, choosing=None, questions=None)
+        run.save(phase="discarded", step="no swarm", choosing=None, questions=None)
         print(f"No swarm: nobody was started. Give your request to one agent:\n\n{problem}")
         return False
     if pick in env.KINDS:  # "claude" means only claude
-        pick = env.team_options(pick)[0][0] if pick in env.installed() else f"{pick},{pick}"
+        pick = env.everywhere(pick)
     team = env.parse_team(pick)
     run.backend.check(team)
     env.save_team(pick)
@@ -308,7 +311,7 @@ def go(run, args):
         print(f"{run.questions_text()}\n")
         text = input("Your answer (empty to answer later): ") if sys.stdin.isatty() and sys.stdout.isatty() else ""
         if not text.strip():
-            print(f"Answer: {run.hint('answer')} <number or team>")
+            print(f"Answer: {run.hint('answer')} <team>")
             return 0
         if not take_team(run, text):
             return 0
@@ -687,7 +690,7 @@ def cmd_team(args):
     team = env.choose_team(host=args.host)
     print(f"Team: {env.describe(team)}{'' if env.saved_team() else '  (not chosen yet; the next solve asks)'}")
     if not env.saved_team():
-        print("\n".join(f"  {t}: {why}{so_far(t)}" for t, why in env.team_options(args.host)))
+        print("\n".join(look_around(args.host)[0]))
     if env.same_model(team):
         print(f"Note: {env.same_model(team)}")
     return 0

@@ -45,17 +45,14 @@ class WhoTest(Sandbox):
         self.assertEqual((code, out.strip(), self.state()["phase"]), (0, "topic=t1", "asking"))
         self.assertFalse(self.log.exists())  # no agent was started
         text = self.status()["summary"]
-        self.assertIn("1. one agent, no swarm: best for a small bug", text)
-        self.assertIn("2. claude:sonnet,claude:sonnet,claude:opus: claude does everything", text)
-        self.assertIn("no record of any team yet", text)
-        for line in ("claude:sonnet,agy: claude plans and reviews, agy builds",
-                     "claude:sonnet,claude:sonnet,agy: claude plans and builds, agy reviews",
-                     "claude:sonnet,codex: claude plans and reviews, codex builds"):
-            self.assertIn(line, text)
+        for line in ("  claude  haiku (small), sonnet (medium), opus (large)", "  pi      acme/: small-1",
+                     "  agy     big-2-high", "  codex   o-3", "  1. none", "  3. claude:sonnet,agy:big-2-high",
+                     "  4. claude:sonnet,claude:sonnet,agy:big-2-high"):
+            self.assertIn(f"\n{line}\n", text)
         self.assertNotIn("billed", text)
         self.assertEqual(self.swarm("answer", "t1", "nobody")[0], 1)
         self.assertEqual(self.state()["phase"], "asking")
-        self.assertEqual(self.swarm("answer", "t1", "2")[0], 0)
+        self.assertEqual(self.swarm("answer", "t1", "claude")[0], 0)
         self.assertEqual(self.state()["phase"], "planned")
         self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
         self.assertEqual(env.saved_team(), "claude:sonnet,claude:sonnet,claude:opus")
@@ -79,13 +76,12 @@ class WhoTest(Sandbox):
         with mock.patch.dict(os.environ, {"FAKE_LOGIN": "Logged in using an API key - sk-x"}):
             self.plan("--host", "claude")
             text = self.status()["summary"]
-            self.assertIn("codex builds (billed per use)", text)
-            self.assertNotIn("agy builds (billed", text)
+            self.assertIn("codex   o-3 (billed per use)\n", text)
             self.assertNotIn("sk-x", text)
             self.assertIn("billed per use", self.swarm("doctor")[1])
 
     def test_one_agent_starts_nobody_and_gives_the_request_back(self):
-        for i, words in enumerate(("1", "No swarm.", "alone")):
+        for i, words in enumerate(("1", "No swarm.", "none")):
             topic = f"t{i}"
             self.swarm("solve", "it is broken", "--topic", topic, "--host", "claude", "--background")
             worktree = Path(self.state(topic)["worktree"])
@@ -107,6 +103,32 @@ class WhoTest(Sandbox):
         self.swarm("solve", "x", "--topic", "t2", "--host", "pi")
         self.swarm("answer", "t2", "agy")
         self.assertEqual({m["kind"] for m in self.state("t2")["team"]}, {"agy"})
+
+    def test_every_way_to_start_is_an_answer(self):
+        for host in env.KINDS:
+            teams = env.who_is_here(host, {})[1]
+            self.assertIn(teams[0], env.NOBODY)
+            for team in teams[1:]:
+                self.assertEqual(env.parse_team(team)[0]["kind"], host)
+        self.plan("--host", "claude")
+        self.assertEqual(self.swarm("answer", "t1", "3")[0], 0)
+        self.assertEqual(env.saved_team(), "claude:sonnet,agy:big-2-high")
+
+    def test_long_lists_shrink_to_the_newest_of_each_line(self):
+        self.assertEqual(env.model_lines("codex", ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5-sol", "gpt-6.2-sol"]),
+                         ["gpt-6.3-astra, gpt-6.2-sol"])
+        self.assertEqual(env.model_lines("agy", ["g-4-neon-high", "g-4-neon-low", "g-3-neon-max", "c-5-high"]),
+                         ["g-4-neon-(low|high), c-5-high"])
+        self.assertEqual(env.model_lines("pi", ["a/x-5", "a/x-5-1", "b/x-4"]), ["a/: x-5-1", "b/: x-4"])
+        many = [f"p{chr(97 + i)}/m{chr(97 + n)}" for i in range(6) for n in range(9)]
+        lines = env.model_lines("pi", many)
+        self.assertEqual((len(lines), lines[0][-12:], lines[-1][:20]), (5, ", and 4 more", "and 2 more providers"))
+
+    def test_an_agent_without_a_list_can_still_be_chosen(self):
+        with mock.patch.dict(os.environ, {"FAKE_DIE": "agy"}):
+            self.plan("--host", "claude")
+            self.assertIn("agy     its own default (it gave no list)", self.status()["summary"])
+        self.assertIn("claude:sonnet,agy", self.state()["choosing"])
 
     def test_a_script_a_demo_and_a_named_team_are_not_asked(self):
         self.plan()

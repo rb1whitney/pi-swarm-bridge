@@ -151,7 +151,7 @@ LISTS = {"agy": (["agy", "models"], _parse_agy_models), "pi": (["pi", "--list-mo
          "codex": (["codex", "debug", "models"], _parse_codex_models)}
 
 
-def capabilities(kind):
+def capabilities(kind, seconds=LIST_SECONDS):
     """The models an agent offers, from the agent itself: {models, source: live|default, error}. Reads no settings."""
     if kind not in LISTS:
         return {"models": list(CLAUDE_MODELS), "source": "default", "error": None}
@@ -159,7 +159,7 @@ def capabilities(kind):
     # An empty folder: a repository's own extensions have no say in what is listed.
     with tempfile.TemporaryDirectory(prefix="swarm-models-") as folder:
         try:
-            code, out, err = run(cmd, folder, LIST_SECONDS,
+            code, out, err = run(cmd, folder, seconds,
                                  env={**os.environ, "AGENT_COMM_HOOKS": "0", "SWARM_TURN": "1"})
         except OSError as exc:
             return {"models": [], "source": "live", "error": str(exc)}

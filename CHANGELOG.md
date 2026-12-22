@@ -5,10 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-- The first solve asks who should work on it, before any agent starts. It used to include every agent that was
-  installed. The first choice is one agent and no swarm, for small, clear bugs. `stats` compares teams.
+- The first solve shows your agents and their models, offers a few ways to start and asks who should work on it, before
+  any agent starts. It used to include every agent that was installed. `none` means no swarm. `stats` compares teams.
 - Codex can be in a team, as `codex` or `codex:model`. The question says so when it is billed per use.
-- For every pair of agents you can choose who builds and who reviews. The choices say who does what, not which is best.
 - The others now try to break the lead's proposal and must show the input that does it, instead of giving an opinion.
 - `bench/`: thirteen bugs with hidden tests, to compare teams with one agent alone, and what the first rounds showed.
 - The lead can ask you up to three questions before it plans, when only you can decide. `answer` sends your reply.
