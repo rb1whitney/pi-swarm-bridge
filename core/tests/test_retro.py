@@ -164,11 +164,37 @@ class WhoTest(Sandbox):
             self.assertIn("agy     its own default (it gave no list)", self.status()["summary"])
         self.assertIn("claude:sonnet,agy", self.state()["choosing"])
 
-    def test_a_script_a_demo_and_a_named_team_are_not_asked(self):
+    def demo(self, topic, *args):
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.base)}):
+            return self.swarm("demo", "--topic", topic, *args)
+
+    def test_a_demo_asks_who_without_offering_nobody_and_does_not_keep_the_team(self):
+        self.demo("d1", "--host", "claude")
+        run = self.status("d1")
+        self.assertEqual(run["phase"], "asking")
+        self.assertFalse(self.log.exists())  # no agent was started
+        self.assertIn("  1. claude:sonnet,claude:sonnet,claude:opus\n", run["summary"])
+        self.assertIn("for the demo only", run["summary"])
+        self.assertNotIn("none", run["summary"])
+        self.assertIn("Who? 1 only claude, 2 agy builds, 3 agy reviews", run["actions"][0]["input"])
+        code, _, err = self.swarm("answer", "d1", "none")
+        self.assertEqual((code, self.state("d1")["phase"]), (1, "asking"))
+        self.assertIn("discard d1", err)
+        self.assertIn("Answer 1 to 3, or a team", self.swarm("answer", "d1", "opus")[2])
+        self.assertEqual(self.swarm("answer", "d1", "1")[0], 0)
+        self.assertEqual(self.state("d1")["phase"], "planned")
+        self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
+        self.assertIsNone(env.saved_team())
+
+    def test_a_script_and_a_saved_or_named_team_are_not_asked(self):
         self.plan()
         self.assertEqual(self.state()["phase"], "planned")
-        self.swarm("demo", "--topic", "d1", "--host", "claude")
+        self.demo("d1")
         self.assertEqual(self.state("d1")["phase"], "planned")
+        env.save_team("claude,pi")
+        self.demo("d2", "--host", "claude")
+        self.assertEqual(self.state("d2")["phase"], "planned")
+        env.save_team(None)
         self.swarm("solve", "x", "--topic", "t2", "--host", "claude", "--team", "pi,pi")
         self.assertEqual(self.state("t2")["phase"], "planned")
 

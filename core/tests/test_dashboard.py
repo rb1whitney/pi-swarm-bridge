@@ -120,8 +120,10 @@ class DashboardTest(Sandbox):
             code, data, _ = self.call("POST", "/api/action", {"id": "demo"})
         self.assertEqual(code, 200, data)
         self.assertIn("topic=", data["out"])
-        # The demo works on in the background; its files cannot be cleaned up while it still writes them.
         topic = re.search(r"topic=(\S+)", data["out"])[1]
+        self.assertEqual(self.status(topic)["phase"], "asking")
+        self.assertEqual(self.call("POST", "/api/action", {"topic": topic, "id": "answer", "input": "1"})[0], 200)
+        # The demo works on in the background; its files cannot be cleaned up while it still writes them.
         deadline = time.monotonic() + 60
         while self.status(topic)["is_running"] and time.monotonic() < deadline:
             time.sleep(0.1)

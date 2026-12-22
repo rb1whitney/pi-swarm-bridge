@@ -216,6 +216,20 @@ test("one agent instead of a swarm puts the request in the editor and does not s
 	close();
 });
 
+test("a demo that asks who should work on it opens the screen with the choices", async () => {
+	const asking = { ...PLANNED, phase: "asking", label: "waiting for your answer", actions: offered({ phase: "asking" }, false) };
+	for (const [run, opened] of [[asking, 1], [RUN, 0]] as const) {
+		const { seen, swarm, close } = load([], (args) => {
+			if (args[0] !== "demo") return undefined;
+			seen.runs = [run];
+			return { out: `topic=${run.topic}\n` };
+		});
+		await swarm("demo");
+		assert.equal(seen.opened, opened);
+		close();
+	}
+});
+
 test("dashboard opens the browser view and can stop it", async () => {
 	const { swarm, ran, close } = load([], (args) => (args[0] === "dashboard" ? { out: "Open:\nhttp://127.0.0.1:7420/#token=x\n" } : undefined));
 	assert.match((await swarm("dashboard"))![0], /127\.0\.0\.1:7420/);

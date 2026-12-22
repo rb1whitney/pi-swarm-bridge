@@ -230,8 +230,11 @@ export function createExtension(core: Core = realCore) {
 						if (r.ok && current()?.phase === "asking") return open(ctx);
 						return tell(r.ok ? [SAID.solve!, true] : [r.err, false]);
 					}
-					case "demo":
-						return tell(await command("demo", "", ctx, ""));
+					case "demo": {
+						const [said, ok] = await command("demo", "", ctx, "");
+						if (ok && current()?.phase === "asking") return open(ctx);
+						return tell([said, ok]);
+					}
 					case "approve": case "apply": case "cancel": case "discard": case "learn":
 						return tell(await command(sub, "", ctx, rest));
 					case "change": case "say": case "answer":

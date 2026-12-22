@@ -140,8 +140,8 @@ def actions(state, running):
         if state.get("choosing"):
             # The list itself may be out of sight while the user types.
             names = [[m.partition(":")[0] for m in team.split(",")] for team in state["choosing"]]
-            ways = ["none", f"only {names[1][0]}"]
-            ways += [f"{n[-1]} {'builds' if len(n) == 2 else 'reviews'}" for n in names[2:]]
+            ways = [n[0] if n == ["none"] else f"only {n[0]}" if len(set(n)) == 1 else
+                    f"{n[-1]} {'builds' if len(n) == 2 else 'reviews'}" for n in names]
             ask = f"Who? {', '.join(f'{i} {w}' for i, w in enumerate(ways, 1))}, or lead,builder,reviewer"
         return [action("answer", "Answer", "r", primary=True, input=ask), discard]
     lesson = state.get("lesson")
@@ -243,10 +243,10 @@ def start(problem, top, root, args):
     if args.notify:
         comm._name(args.notify, "notify")
     team = env.choose_team(args.team, args.host)
-    # Asked once, by a run a person is sitting in front of. A script or a demo gets the agents that are there.
-    person = args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
-    ask, teams = look_around(args.host) if person and args.func is cmd_solve and not (args.team or env.saved_team()) \
-        else ([], [])
+    # Asked once, by a run a person is sitting in front of. A script gets the agents that are there.
+    demo = args.func is cmd_demo
+    person = args.ask or args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
+    ask, teams = look_around(args.host, demo) if person and not (args.team or env.saved_team()) else ([], [])
     backend = agents.backend("omnigent" if args.omnigent else "cli")
     backend.check(team)
     topic = args.topic or slug(problem)
@@ -269,7 +269,7 @@ def start(problem, top, root, args):
         "team": team, "backend": "omnigent" if args.omnigent else "cli", "check": check, "host": args.host,
         "notify": args.notify, "phase": "discussing", "step": "starting", "started": now, "updated": now,
         "problem": problem.rstrip(), "sessions": {}, "objections": {}, "noise": [], "turns": [],
-        "demo": args.func is cmd_demo,
+        "demo": demo,
     }, path, backend)
     if ask:
         run.s.update(phase="asking", step="waiting for you", choosing=teams, questions=ask)
@@ -282,12 +282,12 @@ def start(problem, top, root, args):
     return run
 
 
-def look_around(host):
+def look_around(host, demo=False):
     """What the user can choose from. A slow agent is shown without its list, so the question never waits long."""
     kinds = env.installed()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(kinds))) as pool:
         found = pool.map(lambda k: agents.capabilities(k, 10)["models"], kinds)
-        return env.who_is_here(host, dict(zip(kinds, found, strict=True)))
+        return env.who_is_here(host, dict(zip(kinds, found, strict=True)), demo)
 
 
 def read_team(text, teams):
@@ -312,8 +312,8 @@ def read_team(text, teams):
         hint = f' "{word}" is a model: write claude:{word}.' if word and f":{word}" not in said.lower() else ""
         raise comm.CommError(
             f"Did not understand \"{comm._printable(said, 60)}\". Nobody has started. "
-            f"Answer 1 to {len(teams)}, none, or a team as lead,builder,reviewer, such as "
-            f"{env.TEAM_EXAMPLE}.{hint} Agents: {', '.join(env.installed())}."
+            f"Answer 1 to {len(teams)}, {'none, ' if 'none' in teams else ''}or a team as lead,builder,reviewer, "
+            f"such as {env.TEAM_EXAMPLE}.{hint} Agents: {', '.join(env.installed())}."
         ) from None
 
 
@@ -328,6 +328,8 @@ def refuse_unknown_models(team):
 def take_team(run, text):
     """The user's pick becomes the run's team. False if they want no team for this problem."""
     pick = read_team(text, run.s["choosing"])
+    if pick == "none" and run.s.get("demo"):
+        raise comm.CommError(f"The demo is there to show a team, so it needs one. Drop it with: {run.hint('discard')}")
     if pick == "none":
         # Not saved: it is about this problem, and the next one may need a team.
         problem = run.brief()
@@ -340,7 +342,9 @@ def take_team(run, text):
     refuse_unknown_models(team)
     comm.lead(comm._topic_dir(run.s["root"], run.topic), "claim", team[0]["name"])
     # Kept for next time only once it has worked, or a typing mistake would stop the next solve as well.
-    run.save(team=team, choosing=None, questions=None, phase="discussing", step="starting", keep_team=pick)
+    # Not from a demo: a team picked to try things out should not decide who does the first real work.
+    run.save(team=team, choosing=None, questions=None, phase="discussing", step="starting",
+             keep_team=None if run.s.get("demo") else pick)
     return True
 
 
@@ -919,6 +923,8 @@ def parser():
         p.set_defaults(func=func)
         p.add_argument("--cwd", default=".", help="folder to work in (default: this one)")
         p.add_argument("--host", choices=HOSTS, help=argparse.SUPPRESS)
+        # For a screen that starts a run for a person, but has no terminal of its own to be recognised by.
+        p.add_argument("--ask", action="store_true", help=argparse.SUPPRESS)
         if topic:
             p.add_argument("topic", nargs="?" if topic == "maybe" else None)
         return p

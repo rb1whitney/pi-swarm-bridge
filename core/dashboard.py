@@ -29,7 +29,7 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 
 MAX_BODY = 64 * 1024
 # How each action reaches swarm.py. Text goes over stdin, never on a command line.
 ARGS = {
-    "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
+    "demo": ["demo", "--background", "--ask"], "solve": ["solve", "--background", "--ask", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
     "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],

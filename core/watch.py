@@ -23,7 +23,7 @@ TAB_NAMES = {"overview": "Overview", "talk": "Discussion", "diff": "Diff"}
 FINISHED = ("applied", "discarded")
 # How each action reaches swarm.py. Words go over stdin, never on a command line.
 ARGS = {
-    "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
+    "demo": ["demo", "--background", "--ask"], "solve": ["solve", "--background", "--ask", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
     "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],

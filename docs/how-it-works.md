@@ -79,8 +79,9 @@ lead plans; with two names it also reviews.
 These are places to start, not advice: which agent is good at what changes with every model. With `none`, nobody is
 started and your request goes back into the prompt, for you to send. Any other answer is kept for all your repositories once
 the team has made a plan.
-`/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve started by a script, and
-`demo`, do not ask: they use up to three of the agents that are installed.
+`/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. `demo` asks too, without
+`none`, and does not keep your answer. A solve started by a script does not ask: it uses up to three of the agents that
+are installed.
 
 For a small bug with a clear request, you probably do not need a team: in [our first comparison](../bench/README.md), one
 agent alone was right as often, with far fewer turns. A team is for when the request leaves things open, or being wrong is
