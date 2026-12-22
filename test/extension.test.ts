@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createExtension } from "../extensions/index.ts";
-import { DONE, FAILED, load, PLANNED, RUN } from "./fake-pi.ts";
+import { DONE, FAILED, load, offered, PLANNED, RUN } from "./fake-pi.ts";
 
 test("solve sends the problem over stdin and its options as arguments", async () => {
 	const { seen, swarm, close } = load([RUN]);
@@ -106,10 +106,12 @@ test("the model can read but has no way to start, approve or apply", async () =>
 	assert.deepEqual([...tools.keys()], ["swarm_read", "swarm_post", "swarm_wait"]);
 	const tool = tools.get("swarm_read");
 	const allowed = tool.parameters.properties.what.anyOf.map((x: { const: string }) => x.const);
-	assert.deepEqual(allowed, ["status", "show", "board", "diff", "capabilities"]);
+	assert.deepEqual(allowed, ["status", "show", "board", "diff", "capabilities", "stats"]);
 	assert.equal((await tool.execute("1", { what: "status" }, undefined, undefined, ctx)).content[0].text, "status text");
 	await tool.execute("1", { what: "capabilities", topic: "ignored" }, undefined, undefined, ctx);
 	assert.deepEqual(ran("capabilities"), [["capabilities"]]);
+	await tool.execute("1", { what: "stats", topic: "ignored" }, undefined, undefined, ctx);
+	assert.deepEqual(ran("stats"), [["stats"]]);
 	await assert.rejects(tool.execute("1", { what: "show", topic: "--all" }, undefined, undefined, ctx), /not a topic/);
 	assert.equal(ran("approve").length, 0);
 	close();
@@ -185,6 +187,32 @@ test("the model cannot speak as the user or into a solve", async () => {
 	await assert.rejects(post.execute("1", { topic: "../x", to: ["all"], type: "reply", body: "x" }, undefined, undefined, ctx), /not a topic/);
 	await assert.rejects(post.execute("1", { topic: "chat", to: ["all"], type: "reply", body: "x", reply_to: "--root=/" }, undefined, undefined, ctx), /not a post id/);
 	assert.equal(seen.comms.length, 0);
+	close();
+});
+
+test("the run's name may come first, as status prints it, and is not part of the words", async () => {
+	const asking = { ...PLANNED, phase: "asking", label: "waiting for your answer", actions: offered({ phase: "asking" }, false) };
+	const { swarm, ran, close } = load([{ ...asking, topic: "newer-1" }, { ...asking, topic: "older-1" }], (args) => (args[0] === "answer" ? { out: "" } : undefined));
+	await swarm("answer older-1 3");
+	await swarm("answer 2");
+	assert.deepEqual(ran("answer").map((c) => c[1]), ["older-1", "newer-1"]);
+	close();
+});
+
+test("one agent instead of a swarm puts the request in the editor and does not send it", async () => {
+	const asking = { ...PLANNED, phase: "asking", label: "waiting for your answer", actions: offered({ phase: "asking" }, false) };
+	const said = (args: string[]) => (args[0] === "answer" ? { out: `No swarm: nobody was started.\n\n${RUN.brief}` } : undefined);
+	const { seen, swarm, close } = load([asking], said);
+	assert.match((await swarm("answer 1"))![0], /press Enter to give it to pi/);
+	assert.equal(seen.typed, RUN.brief);
+	seen.typed = "half a sentence";
+	assert.match((await swarm("answer 1"))![0], /nobody was started/);
+	assert.equal(seen.typed, "half a sentence");
+	seen.choice = "answer";
+	seen.input = "1";
+	seen.opened = 0;
+	await swarm("");
+	assert.equal(seen.opened, 1); // the screen does not come back over the editor
 	close();
 });
 

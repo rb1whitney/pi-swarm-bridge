@@ -49,13 +49,13 @@ Start `pi` in that folder. Check your setup:
 ```
 
 The agents use your own accounts, so each run costs what those agents cost. To keep practice cheap, pick small models. The
-order is lead, builder, reviewer, and the choice is saved for this repository:
+order is lead, builder, reviewer, and the choice is saved for all your repositories:
 
 ```text
 /swarm team claude:haiku,claude:haiku,claude:haiku
 ```
 
-`/swarm team auto` goes back to a mix of the agents you have installed.
+`/swarm team auto` forgets it, and the next solve asks who should work on it. A solve also asks when you never set a team.
 
 ## Workflow 1: fix a bug
 
@@ -137,6 +137,40 @@ Both show the same progress.
 ```
 
 The page shows every run in this repository, with the same choices. It is served on this machine only.
+
+## Workflow 7: answer before they plan
+
+With no team saved, a solve shows your agents and their models and asks who should work on it. Answer with a number, `none` for no
+swarm, or who plans, builds and reviews:
+
+```text
+/swarm answer claude,codex
+```
+
+If your request leaves something open that only you can decide, the lead asks up to three questions instead of a plan:
+
+```text
+/swarm answer The first people in the list get the extra cent. Reject zero people with a clear error.
+```
+
+Answer every question, because the agents decide the ones you skip. "You decide" is an answer too. They ask once per run.
+
+## Workflow 8: learn from a run that went wrong
+
+When the review or you send a build back, the team holds a blameless retro and may suggest one lesson with the result. You
+do not have to accept it:
+
+| You want to | Do this | What happens |
+| --- | --- | --- |
+| Skip it | Nothing | The agents never see it |
+| Keep it | `/swarm learn`, or `l` in the live view | The agents it is for read it on every turn from then on |
+| Reword it | Keep it, then edit the file that `/swarm retro` names | Your words count from the next turn |
+| Drop one you kept | Delete its line in that file | It is gone from the next turn |
+
+Keep a lesson if it would help in other work too. Skip it if it only fits this one change, or if it is wrong: agents follow
+a bad lesson as faithfully as a good one. `/swarm stats` shows whether first builds go better with lessons.
+
+There is no setting that turns the retro off. It takes one short turn, only when a build was sent back.
 
 ## Writing a problem that works
 

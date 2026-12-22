@@ -1,7 +1,7 @@
 {
   "name": "pi-swarm-bridge",
   "version": "0.1.0",
-  "description": "Give one problem to pi, Claude Code and Antigravity together: they agree on a plan, you approve it, one builds, another reviews.",
+  "description": "Give one problem to pi, Claude Code, Antigravity and Codex together: they agree on a plan, you approve it, one builds, another reviews.",
   "type": "module",
   "keywords": [
     "pi-package",

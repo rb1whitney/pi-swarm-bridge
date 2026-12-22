@@ -67,7 +67,7 @@ export function load(first: Run[], reply: (args: string[], script: string) => Pa
 		ui: {
 			theme, notify: (text: string, kind: string) => seen.notes.push([text, kind]),
 			setWidget: (_k: string, lines: string[] | undefined) => seen.widgets.push(lines),
-			getEditorText: () => seen.typed, input: async () => seen.input,
+			getEditorText: () => seen.typed, setEditorText: (text: string) => { seen.typed = text; }, input: async () => seen.input,
 			custom: async (draw: (...args: unknown[]) => unknown) => {
 				seen.opened += 1;
 				if (seen.hold) {

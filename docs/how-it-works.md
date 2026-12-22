@@ -34,7 +34,8 @@ flowchart TB
     You -->|"6. approve, change, apply"| Flow
 ```
 
-1. **Discuss.** The lead reads the code and proposes a fix. The others answer AGREE or OBJECT with file and line. The lead
+1. **Discuss.** The lead reads the code and proposes a fix. If something is open that only you can decide, it asks you first, once. The others try to break it: they OBJECT with an input and its wrong
+   result, or AGREE and name the hardest case they tried. The lead
    writes the final plan, and anyone who objected says whether they still do. Everyone only reads in this phase.
 2. **You decide.** You see the plan, open objections, and the command that will test it. Nothing is built before you
    approve. You can also say what to change.
@@ -50,8 +51,68 @@ its prompt. No session has to stay alive. With `--omnigent`, turns go to session
 
 ## Who does what
 
-The agent you work in leads. With one kind of agent installed, it fills all three roles. With two, the lead also
-reviews. Set your own with `team`, for example `claude:haiku,pi,agy` (lead, builder, reviewer).
+You decide. The first solve shows the agents you have, the models each one lists, and a few ways to start, before any
+agent starts. On a machine with Claude Code, Antigravity and Codex:
+
+```text
+You have these agents and models (the newest of each; `capabilities` lists all):
+  claude  haiku (small), sonnet (medium), opus (large)
+  agy     gemini-4-neon-(low|medium|high), claude-opus-5-5-(low|medium|high)
+  codex   gpt-6.3-astra, gpt-6.2-sol, gpt-6-luna (billed per use)
+  (low|high) means pick one, as in name-high.
+
+A team takes about 7 agent turns for a small fix; one agent takes 1.
+You see the plan before anything is built. Some ways to start:
+  1. none
+     no swarm, for a small, clear fix
+  2. claude:sonnet,claude:sonnet,claude:opus
+     only claude: sonnet plans and builds, opus reviews
+  3. claude:sonnet,agy:gemini-4-neon-medium
+     another model writes it: claude plans and reviews, agy builds
+  4. claude:sonnet,claude:sonnet,agy:gemini-4-neon-medium
+     another model checks it: claude plans and builds, agy reviews
+```
+
+Answer with a number, or write your own as `lead,builder,reviewer`, such as `claude:opus,codex:gpt-6.2-sol`. The
+lead plans; with two names it also reviews.
+
+These are places to start, not advice: which agent is good at what changes with every model. With `none`, nobody is
+started and your request goes back into the prompt, for you to send. Any other answer is kept for all your repositories once
+the team has made a plan.
+`/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve started by a script, and
+`demo`, do not ask: they use up to three of the agents that are installed.
+
+For a small bug with a clear request, you probably do not need a team: in [our first comparison](../bench/README.md), one
+agent alone was right as often, with far fewer turns. A team is for when the request leaves things open, or being wrong is
+expensive.
+
+Which team is best is a question for your own record, not for us. Start small, and add an agent when the record shows it
+helps. `/swarm stats` compares teams by how often the first build was right and you did not send it back. For a fair
+comparison, give two teams the same problem.
+
+Two agents can still be one model: pi and Antigravity also run Claude models. When the builder and the reviewer share
+one, `team`, `doctor` and the plan say so. It is a note, and nothing is blocked.
+
+## The blameless retro
+
+When a build is sent back, by the review or by you, the lead gets one more short turn. It is given the facts from the
+record and asked what about the way of working let it happen, never which agent is at fault. It may suggest one lesson:
+
+- **For the team**, the lead, the builder or the reviewer: how they work. These go with the team into every repository.
+- **For the project**: a lasting fact about the code or what you want. These stay with that repository.
+
+Nothing is learned without you. `/swarm learn` keeps the lesson, and doing nothing leaves it out; the
+[usage guide](usage.md#workflow-8-learn-from-a-run-that-went-wrong) lists the choices. Kept lessons are given to the
+agents they are for on every turn. They are plain text files in `~/.config/agent-comm/lessons/`, at most 20 each, and
+yours to edit. They are not in the repository, so a project you clone cannot bring its own. A run without trouble has no
+retro and costs nothing extra.
+
+## The record
+
+Every turn is noted with the agent, its model, the job, the seconds it took and whether it worked. Every review is noted
+with its verdict and the test result. `/swarm stats` adds them up for all repositories on this machine. It stays on this
+machine, and it cannot tell what a turn cost, because the agents do not say. An agent that has done few runs has no record
+worth comparing yet, and the output says that too.
 
 ## The live view
 

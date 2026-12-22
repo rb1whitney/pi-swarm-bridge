@@ -50,7 +50,7 @@ main { padding: 0 20px 40px; }
 .row .title { font-weight: 600; }
 .row .meta { color: var(--dim); font-size: 13px; }
 .badge { display: inline-block; padding: 0 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); margin-right: 6px; }
-.badge.planned, .badge.done { border-color: var(--accent); color: var(--accent); }
+.badge.asking, .badge.planned, .badge.done { border-color: var(--accent); color: var(--accent); }
 .badge.ready { border-color: var(--good); color: var(--good); }
 .badge.failed, .badge.attention { border-color: var(--warn); color: var(--warn); }
 .empty { color: var(--dim); padding: 40px 0; text-align: center; }

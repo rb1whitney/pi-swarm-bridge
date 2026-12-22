@@ -65,7 +65,7 @@ async function load() {
   }
 }
 
-function waiting(r) { return !r.is_running && (r.phase === "planned" || r.phase === "done"); }
+function waiting(r) { return !r.is_running && ["asking", "planned", "done"].includes(r.phase); }
 
 function cards() {
   const runs = state.runs;
@@ -153,6 +153,7 @@ function overview(run, detail) {
     if (run.is_running) parts.push(el("p", {}, run.step));
     if (run.phase === "planned" && run.plan) parts.push(el("h3", {}, "Plan"), el("div", { class: "post-body" }, run.plan));
     for (const [name, text] of Object.entries(run.objections || {})) parts.push(el("p", { class: "note" }, `Still objects, ${name}: ${text}`));
+    for (const a of run.actions.filter((x) => x.enabled && x.note)) parts.push(el("p", { class: "note" }, a.note));
     if (run.summary) parts.push(el("div", { class: "post-body" }, run.summary.split("\n").filter((l) => !/^- (See|Keep|Change|Drop) it/.test(l)).join("\n")));
     if (run.requirements && run.requirements.length) {
       parts.push(el("h3", {}, "What the request asked for"), el("ul", { class: "req" },

@@ -98,6 +98,11 @@ class WatchTest(unittest.TestCase):
         v.key("d")
         self.assertIn("+new", text(v))
 
+    def test_a_shared_model_is_said_beside_the_plan(self):
+        team = [{"kind": "claude", "model": "haiku"}, {"kind": "claude", "model": "haiku"}]
+        v, _ = view(run("planned", plan="p", state={"team": team}))
+        self.assertIn("both run Claude Haiku", text(v, width=200))
+
     def test_the_user_is_told_once_when_the_agents_are_done(self):
         working = run("discussing", running=True)
         v, source = view(working)

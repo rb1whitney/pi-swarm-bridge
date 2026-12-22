@@ -1,4 +1,4 @@
-"""A throwaway repository and stand-ins for claude, pi and agy, so tests need no login and cost nothing."""
+"""A throwaway repository and stand-ins for claude, pi, agy and codex, so tests need no login and cost nothing."""
 
 import contextlib
 import io
@@ -18,6 +18,8 @@ import agents  # noqa: E402
 import comm  # noqa: E402
 import env  # noqa: E402
 import flow  # noqa: E402, F401  (for the tests)
+import record  # noqa: E402, F401
+import retro  # noqa: E402, F401
 import swarm  # noqa: E402
 
 # Every fake agent logs its call and answers by task; FAKE_* switches give the unhappy paths.
@@ -27,20 +29,28 @@ from pathlib import Path
 kind = Path(sys.argv[0]).name
 if sys.argv[1:] == ["--version"]:
     print("1.0 fake"); sys.exit()
-if sys.argv[1:] in (["--list-models"], ["models"]):
+if sys.argv[1:] == ["login", "status"]:
+    print(os.environ.get("FAKE_LOGIN", "Logged in using ChatGPT"), file=sys.stderr); sys.exit()
+if sys.argv[1:] in (["--list-models"], ["models"], ["debug", "models"]):
     if os.environ.get("FAKE_DIE") == kind:
         print("not logged in", file=sys.stderr); sys.exit(3)
     print("provider  model    context\\nacme      small-1  200K" if kind == "pi" else
+          json.dumps({"models": [{"slug": "o-3", "visibility": "list"}, {"slug": "old", "visibility": "hide"}]})
+          if kind == "codex" else
           "Fetching...\\nbig-2-high\\tBig 2 (High)")
     sys.exit()
-prompt = sys.stdin.read() if kind == "claude" else sys.argv[-1]
+prompt = sys.stdin.read() if kind in ("claude", "codex") else sys.argv[-1]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps({"kind": kind, "args": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
                         "turn": os.environ.get("SWARM_TURN")}) + "\\n")
 if os.environ.get("FAKE_DIE") == kind:
     print("no quota", file=sys.stderr); sys.exit(3)
 builds = Path(os.environ["FAKE_LOG"] + ".builds")
-if "propose a solution" in prompt:
+if "blameless retro" in prompt:
+    print(os.environ.get("FAKE_LESSON", "NONE"))
+elif "propose a solution" in prompt and "QUESTIONS" in prompt and os.environ.get("FAKE_ASK") == "1":
+    print("QUESTIONS\\n- Keep the old name? (yes, no; I would keep it)\\n- Which file?")
+elif "propose a solution" in prompt:
     Path("hook.json").write_text("touched by a hook")
     if os.environ.get("FAKE_EARLY") == "1":
         Path("app.txt").write_text("fixed too early")

@@ -1,5 +1,6 @@
 """How one agent takes one turn: a one-shot command by default, or a session on a local Omnigent server."""
 
+import difflib
 import json
 import os
 import re
@@ -79,7 +80,9 @@ class CliBackend:
 
     @staticmethod
     def command(member, prompt, write):
-        """(argv, stdin). Nobody is offered a shell: the builder edits files and the workflow runs the checks."""
+        """(argv, stdin). The builder edits files and the workflow runs the checks, so nobody is offered a shell.
+
+        Codex has no other way to read files; its own sandbox limits what that shell can write."""
         kind, model = member["kind"], member.get("model")
         if kind == "claude":
             cmd = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
@@ -91,12 +94,19 @@ class CliBackend:
             # check for edits during review are what cover that.
             cmd = ["pi", "-p", "--no-session", "--no-approve", "--no-mcp",
                    "--tools", "read,grep,find,ls,edit,write" if write else "read,grep,find,ls"]
+        elif kind == "codex":
+            # `apps` are connections to outside services, which a turn has no use for.
+            cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "--disable", "apps",
+                   # A saved rule such as "always allow make" would run outside the sandbox.
+                   "--ignore-rules", "--sandbox", "workspace-write" if write else "read-only"]
         else:
             cmd = ["agy", "--mode", "accept-edits" if write else "plan", "--print-timeout", f"{TURN_SECONDS}s"]
         if model:
             cmd += ["--model", model]
         if kind == "claude":
             return cmd, prompt
+        if kind == "codex":
+            return [*cmd, "-"], prompt
         return (cmd + [prompt] if kind == "pi" else cmd + ["-p", prompt]), None
 
     def turn(self, member, prompt, cwd, write, seconds=TURN_SECONDS + 15):
@@ -106,6 +116,10 @@ class CliBackend:
         code, out, err = run(cmd, cwd, seconds, stdin, env)
         if code != 0 or not out.strip():
             detail = (err.strip() or out.strip() or "no output").splitlines()[-1]
+            if member.get("model") and re.search(r"model", detail, re.I):
+                raise comm.CommError(
+                    f"{member['name']} failed: {comm._printable(detail)}. Does {member['kind']} have a model named "
+                    f"{member['model']}? `capabilities` lists them, and `team` sets another team for the next solve.")
             raise comm.CommError(
                 f"{member['name']} failed (exit {code}): {comm._printable(detail)}. "
                 f"Does `{member['kind']}` answer when you run it yourself?")
@@ -130,10 +144,20 @@ def _parse_pi_models(text):
     return list(dict.fromkeys(i for i in ids if _MODEL_RE.fullmatch(i)))
 
 
-LISTS = {"agy": (["agy", "models"], _parse_agy_models), "pi": (["pi", "--list-models"], _parse_pi_models)}
+def _parse_codex_models(text):
+    """`codex debug models` prints its catalog as JSON; the ones marked `list` are what its own picker shows."""
+    try:
+        ids = [m["slug"] for m in json.loads(text)["models"] if m.get("visibility") == "list"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return list(dict.fromkeys(i for i in ids if isinstance(i, str) and _MODEL_RE.fullmatch(i)))
 
 
-def capabilities(kind):
+LISTS = {"agy": (["agy", "models"], _parse_agy_models), "pi": (["pi", "--list-models"], _parse_pi_models),
+         "codex": (["codex", "debug", "models"], _parse_codex_models)}
+
+
+def capabilities(kind, seconds=LIST_SECONDS):
     """The models an agent offers, from the agent itself: {models, source: live|default, error}. Reads no settings."""
     if kind not in LISTS:
         return {"models": list(CLAUDE_MODELS), "source": "default", "error": None}
@@ -141,13 +165,28 @@ def capabilities(kind):
     # An empty folder: a repository's own extensions have no say in what is listed.
     with tempfile.TemporaryDirectory(prefix="swarm-models-") as folder:
         try:
-            code, out, err = run(cmd, folder, LIST_SECONDS,
+            code, out, err = run(cmd, folder, seconds,
                                  env={**os.environ, "AGENT_COMM_HOOKS": "0", "SWARM_TURN": "1"})
         except OSError as exc:
             return {"models": [], "source": "live", "error": str(exc)}
     models = parse(out) if code == 0 else []
     why = None if models else comm._printable(((err.strip() or out.strip() or "no output").splitlines())[-1], 200)
     return {"models": models, "source": "live", "error": why}
+
+
+def unknown_model(member):
+    """What is wrong with this model name, or None. Only an agent that lists its models can be asked."""
+    model = member["model"]
+    if not model or member["kind"] not in LISTS:
+        return None
+    known = capabilities(member["kind"], 10)["models"]
+    # pi also takes a name without its provider, and a thinking level after a colon.
+    if not known or any(model in (k, k.rpartition("/")[2]) or model.startswith(f"{k}:") for k in known):
+        return None
+    near = difflib.get_close_matches(model, known, 1, 0.5)
+    return (f"{member['kind']} does not list a model named {comm._printable(model)}."
+            + (f" Did you mean {member['kind']}:{near[0]}?" if near else "")
+            + f" `capabilities {member['kind']}` shows them all.")
 
 
 def try_out(member, write):
@@ -214,8 +253,8 @@ class OmnigentBackend:
 
     def turn(self, member, prompt, cwd, write):
         # In a new worktree agy's terminal first asks whether to trust the folder, which fails the Omnigent turn.
-        # That answer is the user's, so agy runs as a one-shot command here too.
-        if member["kind"] == "agy":
+        # That answer is the user's, so agy runs as a one-shot command here too. So does codex, to keep its sandbox.
+        if member["kind"] in ("agy", "codex"):
             return self.direct.turn(member, prompt, cwd, write)
         sid, before = self.sessions.get(member["name"]), set()
         if sid is None:

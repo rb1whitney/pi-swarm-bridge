@@ -2,14 +2,18 @@
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import textwrap
 from pathlib import Path
 
 import comm
 
-KINDS = ("claude", "pi", "agy")
+KINDS = ("claude", "pi", "agy", "codex")
 # Only Claude gets a model by default, to keep a person's most expensive default out of a three-agent run.
 DEFAULT_MODELS = {"claude": "sonnet"}
 ROLES = ("lead", "builder", "reviewer", "advisor", "advisor2")
@@ -36,6 +40,10 @@ def board_root(cwd):
     if named:
         path = Path(named).expanduser()
         return path if path.is_absolute() else Path(cwd) / path
+    return main_checkout(cwd) / ".agent" / "comm"
+
+
+def main_checkout(cwd):
     base = repo_top(cwd) or Path(cwd)
     try:
         common = Path(cwd, git(cwd, "rev-parse", "--git-common-dir").strip()).resolve()
@@ -43,7 +51,7 @@ def board_root(cwd):
             base = common.parent
     except (comm.CommError, OSError):
         pass
-    return base / ".agent" / "comm"
+    return base
 
 
 def state_dir():
@@ -91,7 +99,8 @@ def parse_team(text):
         raise comm.CommError("A team is 2 to 5 agents, for example: claude,pi,agy")
     team = []
     for part, role in zip(parts, ROLES, strict=False):
-        kind, _, model = part.partition(":")
+        kind, _, model = (s.strip() for s in part.partition(":"))
+        kind = kind.lower()
         if kind not in KINDS:
             raise comm.CommError(f"Unknown agent '{comm._printable(kind)}'. Choose from {', '.join(KINDS)}.")
         model = model or DEFAULT_MODELS.get(kind)
@@ -102,16 +111,116 @@ def parse_team(text):
 
 
 def auto_team(host=None, have=None):
-    """The agent you are in leads and, if it must, reviews; somebody else builds."""
+    """The agent you are in leads and, if it must, reviews; somebody else builds. One agent a role, never more."""
     have = installed() if have is None else have
     if not have:
-        raise comm.CommError("None of claude, pi or agy is on PATH, so there is nobody to ask.")
+        raise comm.CommError(f"None of {', '.join(KINDS)} is on PATH, so there is nobody to ask.")
     order = [k for k in have if k == host] + [k for k in have if k != host]
     if len(order) == 1:
         order *= 3  # separate sessions, so the reviewer still has not seen the builder's reasoning
     elif len(order) == 2:
         order.append(order[0])
-    return ",".join(order)
+    return ",".join(order[:3])
+
+
+def spec(team):
+    return ",".join(m["kind"] + (f":{m['model']}" if m["model"] else "") for m in team)
+
+
+NOBODY = ("none", "no", "no swarm", "alone", "nobody")
+TEAM_EXAMPLE = "claude:opus,claude:sonnet"
+
+
+def pays_per_use(kind):
+    """True when codex says it is logged in with an API key: every turn then costs money, not plan usage."""
+    if kind != "codex" or not shutil.which(kind):
+        return False
+    try:
+        # An empty folder: the repository's own settings have no say in the answer.
+        with tempfile.TemporaryDirectory(prefix="swarm-login-") as folder:
+            r = subprocess.run([kind, "login", "status"], cwd=folder, capture_output=True, text=True, timeout=10,
+                               stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "api key" in (r.stdout + r.stderr).lower()
+
+
+def everywhere(kind):
+    """The team that one agent makes by itself. Claude offers more than one model without any setup, so it uses two."""
+    return "claude:sonnet,claude:sonnet,claude:opus" if kind == "claude" else f"{kind},{kind},{kind}"
+
+
+EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT_RE = re.compile(rf"-({'|'.join(EFFORTS)})$")
+
+
+def newest(models):
+    """[(name, [efforts])]: the newest of each model line, in the agent's own order; `-high` and the like together."""
+    found = {}
+    for full in models:
+        effort = EFFORT_RE.search(full)
+        name = full[:effort.start()] if effort else full
+        line, version = re.sub(r"\d+", "", name).strip("-."), [int(n) for n in re.findall(r"\d+", name)]
+        line = re.sub(r"[-.]{2,}", "-", line)
+        if line not in found or version > found[line][0]:
+            found[line] = (version, name, [])
+        if effort and found[line][1] == name:
+            found[line][2].append(effort.group(1))
+    return [(name, efforts) for _, name, efforts in found.values()]
+
+
+def model_lines(kind, models, most=4):
+    """The models to pick from, newest of each line only. pi's come per provider: `provider/: model, model`."""
+    if kind == "claude":
+        return ["haiku (small), sonnet (medium), opus (large)"]
+    if not models:
+        return ["its own default (it gave no list)"]
+    groups = {}
+    for name, efforts in newest(models):
+        provider, _, short = name.rpartition("/")
+        efforts = sorted(efforts, key=EFFORTS.index)
+        groups.setdefault(provider, []).append(
+            f"{short}-({'|'.join(efforts)})" if len(efforts) > 1 else "-".join([short, *efforts]))
+    out = [(f"{provider}/: " if provider else "") + ", ".join(names[:most])
+           + (f", and {len(names) - most} more" if len(names) > most else "") for provider, names in groups.items()]
+    return out[:4] + ([f"and {len(out) - 4} more providers"] if len(out) > 4 else [])
+
+
+def who_is_here(host, models):
+    """(lines, teams): the agents and models there are, and a few teams to start from. The user decides."""
+    have = installed()
+    if not have:
+        return [], []
+    me = host if host in have else have[0]
+    paid = {k for k in have if pays_per_use(k)}
+    lines = ["You have these agents and models (the newest of each; `capabilities` lists all):"]
+    for kind in have:
+        found = model_lines(kind, models.get(kind))
+        found[0] += " (billed per use)" if kind in paid else ""
+        for i, text in enumerate(found):
+            lines += textwrap.wrap(text, 78, initial_indent=f"  {'' if i else kind:<7} ", subsequent_indent=" " * 12,
+                                   break_on_hyphens=False)
+    if any("|" in line for line in lines):
+        lines.append("  (low|high) means pick one, as in name-high.")
+    only = "sonnet plans and builds, opus reviews" if me == "claude" else "one login"
+    options = [("none", "no swarm, for a small, clear fix"), (everywhere(me), f"only {me}: {only}")]
+    # Someone with models of their own before pi, which often runs the same ones, and before one that costs extra.
+    others = sorted((k for k in have if k != me), key=lambda k: (k in paid, k == "pi"))
+    if others:
+        k = others[0]
+        names = [n if not e else f"{n}-{'medium' if 'medium' in e else e[0]}" for n, e in newest(models.get(k) or [])]
+        differs = [n for n in names if me != "claude" or not (model_name({"model": n}) or "").startswith("Claude")]
+        other = f"{k}:{(differs or names)[0]}" if names else k
+        mine = spec(parse_team(f"{me},{me}")).split(",")[0]  # with its default model, if there is one
+        options += [(f"{mine},{other}", f"another model writes it: {me} plans and reviews, {k} builds"),
+                    (f"{mine},{mine},{other}", f"another model checks it: {me} plans and builds, {k} reviews")]
+    lines += ["", "A team takes about 7 agent turns for a small fix; one agent takes 1.",
+              "You see the plan before anything is built. Some ways to start:"]
+    lines += [f"  {i}. {team}\n     {what}" for i, (team, what) in enumerate(options, 1)]
+    lines += ["Answer with a number, or write your own as lead,builder,reviewer. The lead plans;",
+              f"with two names it also reviews. Each is an agent or agent:model, "
+              f"such as {TEAM_EXAMPLE if me == 'claude' else me}."]
+    return lines, [team for team, _ in options]
 
 
 def choose_team(text=None, host=None):
@@ -120,6 +229,32 @@ def choose_team(text=None, host=None):
 
 def describe(team):
     return ", ".join(f"{m['name']}{' [' + m['model'] + ']' if m['model'] else ''}" for m in team)
+
+
+def model_name(member):
+    """The model behind a name, or None when only the agent's own settings know. pi and agy also run Claude models."""
+    if not member["model"]:
+        return None
+    text = member["model"].lower().rsplit("/", 1)[-1]
+    claude = re.search(r"opus|sonnet|haiku|fable|mythos", text)
+    if claude:
+        return f"Claude {claude.group().capitalize()}"
+    return EFFORT_RE.sub("", text)
+
+
+def same_model(team):
+    """A warning when builder and reviewer share a model, whatever agent it runs in; None if not, or not known."""
+    if len(team) < 2:
+        return None
+    builder, reviewer = team[1], team[2] if len(team) > 2 else team[0]
+    name = model_name(builder)
+    if name != model_name(reviewer) or (name is None and builder["kind"] != reviewer["kind"]):
+        return None
+    other = [k for k in installed() if k not in (builder["kind"], reviewer["kind"])
+             and not (k == "claude" and (name or "").startswith("Claude"))]
+    idea = f"{other[0]} could review instead" if other else "`capabilities` lists others"
+    return f"builder and reviewer both run {name or builder['kind'] + ' with its default model'}, so they can miss " \
+           f"the same things; {idea}"
 
 
 # --- test command and dependencies ---------------------------------------------------------------
@@ -152,7 +287,8 @@ def find_check(top):
         if has_pytest:
             return f"{python} -m pytest -q"
         if not uses_pytest and any(top.glob("test*/test_*.py")):
-            return f"{python} -m unittest discover -s {next(top.glob('test*/test_*.py')).parent.name}"
+            folder = next(top.glob("test*/test_*.py")).parent.name
+            return f"{python} -m unittest discover -s {shlex.quote(folder)}"
         return None
     try:
         makefile = (top / "Makefile").read_text(encoding="utf-8", errors="replace")
@@ -161,9 +297,18 @@ def find_check(top):
     return "make test" if any(line.startswith("test:") for line in makefile.splitlines()) else None
 
 
+PACKAGES = ("node_modules", ".venv", "venv")
+
+
+def is_package_link(top, worktree, name):
+    """The link that link_dependencies made, still pointing where it did."""
+    link = Path(worktree) / name
+    return name in PACKAGES and link.is_symlink() and link.resolve() == (Path(top) / name).resolve()
+
+
 def link_dependencies(top, worktree):
     """A fresh worktree has no installed packages, so most test commands would fail before testing anything."""
-    for name in ("node_modules", ".venv", "venv"):
+    for name in PACKAGES:
         source, target = Path(top) / name, Path(worktree) / name
         if source.is_dir() and not target.exists() and not git(top, "ls-files", "--", name).strip():
             target.symlink_to(source, target_is_directory=True)
@@ -191,11 +336,12 @@ def doctor(cwd, host=None, team=None):
     have = installed()
     for kind in KINDS:
         if kind in have:
-            add("ok", kind, _version(kind))
+            add("ok", kind, _version(kind) + (", logged in with an API key: billed per use" if pays_per_use(kind)
+                                              else ""))
         else:
             add("warn", kind, "not on PATH; the others do its part")
     if not have:
-        add("fail", "agents", "install at least one of Claude Code, pi or Antigravity CLI")
+        add("fail", "agents", "install at least one of Claude Code, pi, Antigravity CLI or Codex CLI")
     top = repo_top(cwd)
     if top is None:
         add("fail", "repository", "this folder is not in a git repository; solve works in one (git init, then commit)")
@@ -211,7 +357,11 @@ def doctor(cwd, host=None, team=None):
             f"will run: {check}" if check else "no test command found; add one with --check \"your command\"")
     if have:
         try:
-            add("ok", "team", describe(choose_team(team, host)))
+            chosen = choose_team(team, host)
+            asks = not (team or saved_team())
+            add("ok", "team", "not chosen yet; the next solve asks" if asks else describe(chosen))
+            if not asks and same_model(chosen):
+                add("warn", "models", same_model(chosen))
         except comm.CommError as exc:
             add("fail", "team", str(exc))
     root = board_root(cwd)

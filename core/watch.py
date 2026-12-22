@@ -26,7 +26,8 @@ ARGS = {
     "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
-    "cancel": ["cancel", "{topic}"],
+    "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],
+    "learn": ["learn", "{topic}"],
 }
 
 
@@ -247,6 +248,7 @@ class View:
             for name, said in (run.get("objections") or {}).items():
                 lines += self._wrap(f"Still objects, {name}: {said}", width)
             lines.append(f"Will be tested with: {run['check']}" if run.get("check") else "No test command was found.")
+            lines += self._wrap("\n".join(a["note"] for a in run["actions"] if a["note"]), width)
         elif run.get("summary"):
             kept = [line for line in run["summary"].split("\n") if not re.match(r"- (See|Keep|Change|Drop) it", line)]
             lines += self._wrap("\n".join(kept), width)
@@ -285,7 +287,9 @@ class View:
         if run:
             head.append(cut(f"{clean(run['title'])}"))
             head.append(cut("   ".join(f"[{TAB_NAMES[t]}]" if t == self.tab else TAB_NAMES[t] for t in self.tabs())))
-        notes = [cut(f"! {a['note']}") for a in self.offered() if a["enabled"] and a.get("note")]
+        # In full: a note can be a lesson that every agent will follow once the user presses the key.
+        notes = [line for a in self.offered() if a["enabled"] and a.get("note")
+                 for line in self._wrap(f"! {a['note']}", width)]
         foot = notes + self._wrap(self.keys(), width)
         if self.asking:
             foot += [cut(self.asking["input"]), cut(f"> {self.typed}_  (enter sends, esc gives up)")]

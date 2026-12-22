@@ -32,7 +32,8 @@ ARGS = {
     "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
-    "cancel": ["cancel", "{topic}"],
+    "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],
+    "learn": ["learn", "{topic}"],
 }
 
 
@@ -163,6 +164,7 @@ class Dashboard(http.server.ThreadingHTTPServer):
                  if brief.is_file() else None, "diff": None}
         if swarm._path(name).is_file():
             run = swarm.load(name, out=lambda _: None)
+            found["brief"] = run.brief()
             if run.s["phase"] == "done" and Path(run.s["worktree"]).is_dir():
                 found["diff"] = run.diff(binary=False)[:400_000]
         return found

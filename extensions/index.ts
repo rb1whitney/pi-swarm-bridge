@@ -12,6 +12,9 @@ const COMMANDS: Record<string, string> = {
 	approve: "build the plan",
 	change: "change the plan or the result",
 	say: "tell working agents something",
+	answer: "say who should work on it, or answer what the agents asked",
+	retro: "what the team has learned",
+	learn: "keep the lesson the retro suggests",
 	diff: "look at the result",
 	apply: "put the result in your files, uncommitted",
 	discard: "drop the run",
@@ -19,6 +22,7 @@ const COMMANDS: Record<string, string> = {
 	status: "every solve in this repository",
 	team: "who leads, builds and reviews",
 	capabilities: "the models each agent offers",
+	stats: "how each agent has done so far",
 	doctor: "check the setup",
 	dashboard: "the same view in a browser, on this machine only",
 	help: "this list",
@@ -33,6 +37,8 @@ const ARGS: Record<string, (topic: string) => string[]> = {
 	apply: (t) => ["apply", t],
 	discard: (t) => ["discard", t],
 	cancel: (t) => ["cancel", t],
+	answer: (t) => ["answer", t, "--background", "--host", "pi", "-"],
+	learn: (t) => ["learn", t],
 };
 const SAID: Record<string, string> = {
 	demo: "A real run on a throwaway project with one bug. Your own files are not involved.",
@@ -40,7 +46,9 @@ const SAID: Record<string, string> = {
 	approve: "Building in a separate worktree. You get the tested and reviewed diff.",
 	change: "Passed on to the agents.",
 	say: "They read it on their next turn.",
+	answer: "Passed on. The plan comes next.",
 };
+const NO_SWARM = "No swarm. Your request is in the editor; press Enter to give it to pi.";
 const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
 const POST_TYPES = ["reply", "proposal", "ack", "blocker", "done"] as const;
@@ -64,7 +72,7 @@ export function createExtension(core: Core = realCore) {
 
 		const widget = (ctx: ExtensionContext) => {
 			if (!ctx.hasUI) return;
-			const run = runs.find((r) => r.is_running) ?? runs.find((r) => r.phase === "planned" || r.phase === "done");
+			const run = runs.find((r) => r.is_running) ?? runs.find((r) => ["asking", "planned", "done"].includes(r.phase));
 			if (!run) return ctx.ui.setWidget("swarm", undefined);
 			const th = ctx.ui.theme;
 			const main = run.actions.find((a) => a.primary && a.enabled);
@@ -123,9 +131,16 @@ export function createExtension(core: Core = realCore) {
 		const act = async (id: string, text: string, ctx: ExtensionContext, topic = ""): Promise<[string, boolean]> => {
 			const args = ARGS[id]?.(topic).filter((a) => a !== "");
 			if (!args) return [`There is no ${id} here.`, false];
+			const brief = runs.find((r) => r.topic === topic)?.brief;
 			const r = await core(args, ctx.cwd, text || undefined);
 			if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
 			await refresh(ctx);
+			if (r.ok && r.out.startsWith("No swarm") && brief && ctx.hasUI && !ctx.ui.getEditorText().trim()) {
+				// Filled in, not sent: the user may want to add to it, or pick another model first.
+				ctx.ui.setEditorText(brief);
+				return [NO_SWARM, true];
+			}
+			if (r.ok && r.out.startsWith("No swarm")) return [r.out.trim(), true];
 			return r.ok ? [SAID[id] ?? (r.out.trim() || "Done."), true] : [r.err, false];
 		};
 
@@ -139,6 +154,10 @@ export function createExtension(core: Core = realCore) {
 			if (offered.input && !text) return [`${offered.input} Add it after the command.`, false];
 			return act(id, text, ctx, run?.topic);
 		};
+
+		/** `/swarm change <name> <what>`: the run, when the first word is the name of one. Then the words without it. */
+		const about = (rest: string) => runs.find((r) => r.topic === /^\S*/.exec(rest)![0])?.topic ?? "";
+		const words = (rest: string) => rest.slice(about(rest).length).trim();
 
 		const open = async (ctx: ExtensionContext, tab: Tab = "overview"): Promise<void> => {
 			if (ctx.mode !== "tui") {
@@ -174,11 +193,13 @@ export function createExtension(core: Core = realCore) {
 			}
 			const [said, ok] = await act(choice.id, text, ctx, topic);
 			ctx.ui.notify(said, ok ? "info" : "error");
-			if (ok && !["discard", "apply"].includes(choice.id)) return open(ctx);
+			// After an answer the core did not understand, the choices have to be in sight again.
+			if (!ok && choice.id === "answer") return open(ctx);
+			if (ok && !["discard", "apply"].includes(choice.id) && !said.startsWith("No swarm")) return open(ctx);
 		};
 
 		pi.registerCommand("swarm", {
-			description: "Have pi, Claude Code and Antigravity solve a problem together",
+			description: "Have pi, Claude Code, Antigravity and Codex solve a problem together",
 			getArgumentCompletions: (prefix) => {
 				// Offering what is already typed would make Enter accept the suggestion instead of running the command.
 				if (/\s/.test(prefix) || prefix in COMMANDS) return null;
@@ -205,14 +226,16 @@ export function createExtension(core: Core = realCore) {
 						const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], ctx.cwd, parsed.problem);
 						if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
 						await refresh(ctx);
+						// With no team saved, the core first asks who should work on it.
+						if (r.ok && current()?.phase === "asking") return open(ctx);
 						return tell(r.ok ? [SAID.solve!, true] : [r.err, false]);
 					}
 					case "demo":
 						return tell(await command("demo", "", ctx, ""));
-					case "approve": case "apply": case "cancel": case "discard":
+					case "approve": case "apply": case "cancel": case "discard": case "learn":
 						return tell(await command(sub, "", ctx, rest));
-					case "change": case "say":
-						return tell(await command(sub, rest, ctx, ""));
+					case "change": case "say": case "answer":
+						return tell(await command(sub, words(rest), ctx, about(rest)));
 					case "diff":
 						focus = rest || (runs.find((r) => r.phase === "done")?.topic ?? "");
 						return focus ? open(ctx, "diff") : ctx.ui.notify("Nothing here is finished.", "warning");
@@ -226,6 +249,10 @@ export function createExtension(core: Core = realCore) {
 						return print(["team", "--host", "pi", ...(rest ? [rest] : [])]);
 					case "capabilities":
 						return print(["capabilities", ...(rest ? [rest] : [])]);
+					case "retro":
+						return print(["retro", "--host", "pi"]);
+					case "stats":
+						return print(["stats", ...["--here", "--demos"].filter((o) => rest.split(/\s+/).includes(o))]);
 					case "doctor":
 						if (rest === "--live") ctx.ui.notify("Giving each agent of the team one tiny turn. This can take a minute or two.", "info");
 						return print(["doctor", "--host", "pi", ...(rest === "--live" ? ["--live"] : [])]);
@@ -266,15 +293,15 @@ export function createExtension(core: Core = realCore) {
 		pi.registerTool({
 			name: "swarm_read",
 			label: "Swarm",
-			description: "Read solves in this repository: their status, the plan or result of one, or the discussion between the agents. `capabilities` lists the models each installed agent offers.",
+			description: "Read solves in this repository: their status, the plan or result of one, or the discussion between the agents. `capabilities` lists the models each installed agent offers. `stats` counts turns, time, failures and reviews per agent.",
 			promptSnippet: "Read the status, plan, result or discussion of /swarm solves, and the models each agent offers",
 			promptGuidelines: ["Use swarm_read when the user asks about a swarm, a solve, its plan or what the agents said. Only the user starts, approves or applies a solve, with /swarm."],
 			parameters: Type.Object({
-				what: Type.Union([Type.Literal("status"), Type.Literal("show"), Type.Literal("board"), Type.Literal("diff"), Type.Literal("capabilities")]),
+				what: Type.Union([Type.Literal("status"), Type.Literal("show"), Type.Literal("board"), Type.Literal("diff"), Type.Literal("capabilities"), Type.Literal("stats")]),
 				topic: Type.Optional(Type.String({ description: "Name of the solve; needed for show" })),
 			}),
 			async execute(_id, params, _signal, _update, ctx) {
-				const topic = params.what === "capabilities" ? undefined : params.topic ?? (params.what === "show" ? current()?.topic : undefined);
+				const topic = params.what === "capabilities" || params.what === "stats" ? undefined : params.topic ?? (params.what === "show" ? current()?.topic : undefined);
 				if (topic?.startsWith("-")) throw new Error("not a topic name");
 				const r = await core([params.what, ...(topic ? [topic] : [])], ctx.cwd);
 				if (!r.ok) throw new Error(r.err);

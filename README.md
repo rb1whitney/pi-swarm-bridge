@@ -1,6 +1,6 @@
 # pi-swarm-bridge
 
-**Give one problem to pi, Claude Code and Antigravity together.** They agree on a plan, you approve it, one builds it in
+**Give one problem to pi, Claude Code, Antigravity and Codex together.** They agree on a plan, you approve it, one builds it in
 a separate worktree, another reviews it, and you apply the tested diff, all without leaving pi.
 
 [![ci](https://github.com/rb1whitney/pi-swarm-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/rb1whitney/pi-swarm-bridge/actions/workflows/ci.yml)
@@ -20,8 +20,8 @@ pi install git:github.com/rb1whitney/pi-swarm-bridge
 ```
 
 You need pi 1.10 or newer, Python 3.11 or newer, git, and at least one more agent:
-[Claude Code](https://claude.com/claude-code) (`claude`) or [Antigravity](https://antigravity.google) (`agy`). With pi
-alone it still works; pi then plays every role.
+[Claude Code](https://claude.com/claude-code) (`claude`), [Antigravity](https://antigravity.google) (`agy`) or
+[Codex](https://developers.openai.com/codex/cli) (`codex`). With pi alone it still works; pi then plays every role.
 
 It is tested on Linux with every change. macOS likely works too: it ran on a MacBook, and the tests run there weekly.
 
@@ -41,10 +41,12 @@ Then, on your own code:
 /swarm solve the 10% discount comes out wrong in checkout
 ```
 
-To choose who does what, `/swarm capabilities` lists the models each agent offers, and `/swarm team pi,claude:haiku,agy` sets the lead,
+The first solve shows your agents and asks who should work on it. Type a number, or `none` for no swarm.
+
+To choose for every solve, `/swarm capabilities` lists the models each agent offers, and `/swarm team pi,claude:haiku,agy` sets the lead,
 the builder and the reviewer.
 
-Next, fix a real bug: **[the usage guide](docs/usage.md)** walks through six workflows on a small practice project, from a
+Next, fix a real bug: **[the usage guide](docs/usage.md)** walks through eight workflows on a small practice project, from a
 bug fix to several runs at once.
 
 ## What you see
@@ -74,6 +76,10 @@ bug fix to several runs at once.
 | `/swarm status` | Every solve in this repository |
 | `/swarm team [a,b,c\|auto]` | Show or set who leads, builds and reviews |
 | `/swarm capabilities [agent]` | List the models each installed agent offers |
+| `/swarm answer <text>` | Say who should work on it, or answer what the agents asked |
+| `/swarm retro` | What the team has learned, and the lessons it suggests |
+| `/swarm learn` | Keep a suggested lesson; every agent follows it from then on |
+| `/swarm stats [--here]` | How each agent has done so far: turns, time, failures, reviews |
 | `/swarm doctor` | Check the setup |
 | `/swarm dashboard [--stop]` | The same view in your browser, on this machine only |
 | `/board [topic]` | Read what the agents wrote |
