@@ -1,4 +1,4 @@
-"""A throwaway repository and stand-ins for claude, pi and agy, so tests need no login and cost nothing."""
+"""A throwaway repository and stand-ins for claude, pi, agy and codex, so tests need no login and cost nothing."""
 
 import contextlib
 import io
@@ -29,13 +29,17 @@ from pathlib import Path
 kind = Path(sys.argv[0]).name
 if sys.argv[1:] == ["--version"]:
     print("1.0 fake"); sys.exit()
-if sys.argv[1:] in (["--list-models"], ["models"]):
+if sys.argv[1:] == ["login", "status"]:
+    print(os.environ.get("FAKE_LOGIN", "Logged in using ChatGPT"), file=sys.stderr); sys.exit()
+if sys.argv[1:] in (["--list-models"], ["models"], ["debug", "models"]):
     if os.environ.get("FAKE_DIE") == kind:
         print("not logged in", file=sys.stderr); sys.exit(3)
     print("provider  model    context\\nacme      small-1  200K" if kind == "pi" else
+          json.dumps({"models": [{"slug": "o-3", "visibility": "list"}, {"slug": "old", "visibility": "hide"}]})
+          if kind == "codex" else
           "Fetching...\\nbig-2-high\\tBig 2 (High)")
     sys.exit()
-prompt = sys.stdin.read() if kind == "claude" else sys.argv[-1]
+prompt = sys.stdin.read() if kind in ("claude", "codex") else sys.argv[-1]
 with open(os.environ["FAKE_LOG"], "a") as f:
     f.write(json.dumps({"kind": kind, "args": sys.argv[1:], "prompt": prompt, "cwd": os.getcwd(),
                         "turn": os.environ.get("SWARM_TURN")}) + "\\n")

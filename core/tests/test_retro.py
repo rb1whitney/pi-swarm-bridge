@@ -46,8 +46,13 @@ class WhoTest(Sandbox):
         self.assertFalse(self.log.exists())  # no agent was started
         text = self.status()["summary"]
         self.assertIn("1. one agent, no swarm: best for a small bug", text)
-        self.assertIn("2. claude:sonnet,claude:sonnet,claude:opus: claude only", text)
-        self.assertIn("No finished runs yet", text)
+        self.assertIn("2. claude:sonnet,claude:sonnet,claude:opus: claude does everything", text)
+        self.assertIn("no record of any team yet", text)
+        for line in ("claude:sonnet,agy: claude plans and reviews, agy builds",
+                     "claude:sonnet,claude:sonnet,agy: claude plans and builds, agy reviews",
+                     "claude:sonnet,codex: claude plans and reviews, codex builds"):
+            self.assertIn(line, text)
+        self.assertNotIn("billed", text)
         self.assertEqual(self.swarm("answer", "t1", "nobody")[0], 1)
         self.assertEqual(self.state()["phase"], "asking")
         self.assertEqual(self.swarm("answer", "t1", "2")[0], 0)
@@ -56,6 +61,28 @@ class WhoTest(Sandbox):
         self.assertEqual(env.saved_team(), "claude:sonnet,claude:sonnet,claude:opus")
         self.swarm("solve", "again", "--topic", "t2", "--host", "claude")
         self.assertEqual(self.state("t2")["phase"], "planned")  # asked only once
+
+    def test_one_plans_and_reviews_while_codex_builds(self):
+        self.plan("--host", "claude")
+        self.assertEqual(self.swarm("answer", "t1", "claude:opus,codex:o-3")[0], 0)
+        self.swarm("approve", "t1")
+        self.assertEqual(self.state()["phase"], "done")
+        ran = [(c["kind"], c["args"]) for c in self.calls()
+               if "Carry out" in c["prompt"] or "Review the diff" in c["prompt"]]
+        self.assertEqual([k for k, _ in ran], ["codex", "claude"])
+        self.assertIn("workspace-write", ran[0][1])
+        self.assertEqual(ran[0][1][-3:], ["--model", "o-3", "-"])  # the prompt itself goes over stdin
+        talk = [c["args"] for c in self.calls() if c["kind"] == "codex" and "Carry out" not in c["prompt"]]
+        self.assertTrue(talk and all("read-only" in a for a in talk))
+
+    def test_an_agent_that_is_billed_per_use_says_so_before_it_is_picked(self):
+        with mock.patch.dict(os.environ, {"FAKE_LOGIN": "Logged in using an API key - sk-x"}):
+            self.plan("--host", "claude")
+            text = self.status()["summary"]
+            self.assertIn("codex builds (billed per use)", text)
+            self.assertNotIn("agy builds (billed", text)
+            self.assertNotIn("sk-x", text)
+            self.assertIn("billed per use", self.swarm("doctor")[1])
 
     def test_one_agent_starts_nobody_and_gives_the_request_back(self):
         for i, words in enumerate(("1", "No swarm.", "alone")):

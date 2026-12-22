@@ -28,6 +28,10 @@ clocks change. The first hidden tests did not check that, and neither did the kn
 with Sonnet handled one, and the team with Gemini handled both. The tests check it now, so that row was scored before they
 did, and it is one bug, seen afterwards. It suggests where a second opinion may pay, and proves nothing.
 
+The same day we swapped the builder instead: Haiku plans and reviews, Codex (its default model, GPT-6.3-Astra) or Gemini
+Neon builds. On `shares` both were right. On `reminder` Codex was right after one extra build, and the team with Gemini
+missed the hour that does not come. That is two bugs, once each: it shows both setups work, not which builds better.
+
 ## What this does not say
 
 - The ten requests spell out their corners. That makes the tests fair, and the bugs easier than real ones.

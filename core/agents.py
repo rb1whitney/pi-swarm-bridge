@@ -79,7 +79,9 @@ class CliBackend:
 
     @staticmethod
     def command(member, prompt, write):
-        """(argv, stdin). Nobody is offered a shell: the builder edits files and the workflow runs the checks."""
+        """(argv, stdin). The builder edits files and the workflow runs the checks, so nobody is offered a shell.
+
+        Codex has no other way to read files; its own sandbox limits what that shell can write."""
         kind, model = member["kind"], member.get("model")
         if kind == "claude":
             cmd = ["claude", "-p", "--no-session-persistence", "--strict-mcp-config",
@@ -91,12 +93,18 @@ class CliBackend:
             # check for edits during review are what cover that.
             cmd = ["pi", "-p", "--no-session", "--no-approve", "--no-mcp",
                    "--tools", "read,grep,find,ls,edit,write" if write else "read,grep,find,ls"]
+        elif kind == "codex":
+            # `apps` are connections to outside services, which a turn has no use for.
+            cmd = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--color", "never", "--disable", "apps",
+                   "--sandbox", "workspace-write" if write else "read-only"]
         else:
             cmd = ["agy", "--mode", "accept-edits" if write else "plan", "--print-timeout", f"{TURN_SECONDS}s"]
         if model:
             cmd += ["--model", model]
         if kind == "claude":
             return cmd, prompt
+        if kind == "codex":
+            return [*cmd, "-"], prompt
         return (cmd + [prompt] if kind == "pi" else cmd + ["-p", prompt]), None
 
     def turn(self, member, prompt, cwd, write, seconds=TURN_SECONDS + 15):
@@ -130,7 +138,17 @@ def _parse_pi_models(text):
     return list(dict.fromkeys(i for i in ids if _MODEL_RE.fullmatch(i)))
 
 
-LISTS = {"agy": (["agy", "models"], _parse_agy_models), "pi": (["pi", "--list-models"], _parse_pi_models)}
+def _parse_codex_models(text):
+    """`codex debug models` prints its catalog as JSON; the ones marked `list` are what its own picker shows."""
+    try:
+        ids = [m["slug"] for m in json.loads(text)["models"] if m.get("visibility") == "list"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
+    return list(dict.fromkeys(i for i in ids if isinstance(i, str) and _MODEL_RE.fullmatch(i)))
+
+
+LISTS = {"agy": (["agy", "models"], _parse_agy_models), "pi": (["pi", "--list-models"], _parse_pi_models),
+         "codex": (["codex", "debug", "models"], _parse_codex_models)}
 
 
 def capabilities(kind):
@@ -214,8 +232,8 @@ class OmnigentBackend:
 
     def turn(self, member, prompt, cwd, write):
         # In a new worktree agy's terminal first asks whether to trust the folder, which fails the Omnigent turn.
-        # That answer is the user's, so agy runs as a one-shot command here too.
-        if member["kind"] == "agy":
+        # That answer is the user's, so agy runs as a one-shot command here too. So does codex, to keep its sandbox.
+        if member["kind"] in ("agy", "codex"):
             return self.direct.turn(member, prompt, cwd, write)
         sid, before = self.sessions.get(member["name"]), set()
         if sid is None:

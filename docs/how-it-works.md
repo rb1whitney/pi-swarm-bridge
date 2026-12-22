@@ -57,12 +57,16 @@ any agent starts, and keeps the team you pick. The choices go from small to larg
 1. **One agent, no swarm.** Best for a small bug with a clear request. Nobody is started, and your request goes back into the prompt, for you to send.
    This is not saved, so the next solve asks again.
 2. **A team of one kind.** One login. For Claude, a second Claude model reviews.
-3. **One kind plus a reviewer from another.** A second opinion where it counts most.
-4. **All of them.** The most opinions, and the longest wait.
+3. **Two kinds, split by role.** For each other agent there are two choices: yours plans and reviews while the other
+   builds, or yours builds and the other reviews.
+4. **Everyone.** The most opinions, and the longest wait.
+
+The choices say who does what, never which is best. You will hear rules such as "this one plans, that one builds". They
+may have been true for last season's models. Check them against your own `stats`, and ask again when a model changes.
 
 Answer with a number, a name such as `claude`, or your own `lead,builder,reviewer`, for example
 `claude:opus,claude:haiku,pi`. `/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve
-started by a script, and `demo`, do not ask: they use the agents that are installed.
+started by a script, and `demo`, do not ask: they use up to three of the agents that are installed.
 
 For a small bug with a clear request, you probably do not need a team: in [our first comparison](../bench/README.md), one
 agent alone was right as often, with far fewer turns. A team is for when the request leaves things open, or being wrong is

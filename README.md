@@ -20,8 +20,8 @@ pi install git:github.com/rb1whitney/pi-swarm-bridge
 ```
 
 You need pi 1.10 or newer, Python 3.11 or newer, git, and at least one more agent:
-[Claude Code](https://claude.com/claude-code) (`claude`) or [Antigravity](https://antigravity.google) (`agy`). With pi
-alone it still works; pi then plays every role.
+[Claude Code](https://claude.com/claude-code) (`claude`), [Antigravity](https://antigravity.google) (`agy`) or
+[Codex](https://developers.openai.com/codex/cli) (`codex`). With pi alone it still works; pi then plays every role.
 
 It is tested on Linux with every change. macOS likely works too: it ran on a MacBook, and the tests run there weekly.
 

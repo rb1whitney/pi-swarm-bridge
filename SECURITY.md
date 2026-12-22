@@ -8,19 +8,22 @@ Only the latest release gets fixes.
 
 ## What this plugin does on your machine
 
-It starts the coding agents you already have (`claude`, `pi`, `agy`) as programs under your own account, with your own
+It starts the coding agents you already have (`claude`, `pi`, `agy`, `codex`) as programs under your own account, with your own
 logins. Knowing what that means helps you decide what to give it.
 
 - **Your checkout is not touched until you apply.** Agents work in a separate git worktree next to your repository.
   `apply` writes the reviewed diff to your files without committing, and prints the command to undo it.
 - **Only you start, approve and apply.** In pi those commands are yours to type; the model cannot run them by
   itself. See the README for the exact list.
-- **Agents are asked, not forced, to stay read-only while they talk.** Claude and agy are started in read-only modes. pi
+- **Agents are asked, not forced, to stay read-only while they talk.** Claude, agy and Codex are started in read-only
+  modes. pi
   is given read-only tools, but a pi provider that brings its own tools (pi-antigravity does) can still write. Files
   that change while the agents only talk are put back before the build, and a change during the review voids the
   review. All of this happens inside the worktree.
-- **Agents are not sandboxed.** They run as you and can read what you can read. The builder can edit files, and no agent
-  is given a shell, but some providers have their own tools. Run solves only in repositories and with agents you trust.
+- **This plugin does not sandbox agents.** They run as you and can read what you can read. The builder can edit files.
+  Claude, pi and agy are not given a shell, but some providers have their own tools. Codex works through a shell in its
+  own sandbox: read-only while it talks, and the worktree and temporary folders while it builds. Tool servers from your
+  Codex settings stay on. Run solves only in repositories and with agents you trust.
 - **The problem you type is passed as data.** It reaches the agents over standard input, never inside a shell command.
 - **The board is plain text on your disk**, in `.agent/comm` of the repository (ignored by git). Do not paste secrets into
   a problem or a remark.

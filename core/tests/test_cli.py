@@ -14,7 +14,7 @@ from fakes import Sandbox, comm, env, flow, git, swarm
 
 class TeamTest(Sandbox):
     def test_picks_from_what_is_installed_and_lets_the_host_lead(self):
-        for have, host, want in ((["claude", "pi", "agy"], "agy", "agy,claude,pi"),
+        for have, host, want in ((["claude", "pi", "agy", "codex"], "agy", "agy,claude,pi"),
                                  (["claude", "pi"], "pi", "pi,claude,pi"), (["agy"], None, "agy,agy,agy")):
             self.assertEqual(env.auto_team(host, have), want)
         with self.assertRaisesRegex(comm.CommError, "nobody to ask"):
@@ -25,7 +25,7 @@ class TeamTest(Sandbox):
         self.assertEqual(names, ["agy-lead", "agy-builder", "agy-reviewer"])
 
     def test_bad_teams_are_refused_before_anything_starts(self):
-        for bad in ("claude", "claude,codex", "claude:-x,pi", "claude:a b,pi", "pi,pi,pi,pi,pi,pi"):
+        for bad in ("claude", "claude,nobody", "claude:-x,pi", "claude:a b,pi", "pi,pi,pi,pi,pi,pi"):
             self.assertEqual(self.swarm("team", bad)[0], 1, bad)
         self.assertFalse(env.config_path().exists())
 

@@ -58,7 +58,9 @@ def questions(answer):
 
 def ask_text(state):
     if state.get("choosing"):
-        lines = ["Who should work on this? Nobody has started yet.",
+        known = any("So far right" in q for q in state["questions"])
+        lines = ["Who should work on this? Nobody has started yet." + ("" if known else
+                 " You have no record of any team yet, so this says who does what, not who is best."),
                  *(f"{i}. {q}" for i, q in enumerate(state["questions"], 1)),
                  "Answer with a number, or with your own lead,builder,reviewer such as claude:opus,claude:haiku. A "
                  "team is kept for next time; `team` changes it."]

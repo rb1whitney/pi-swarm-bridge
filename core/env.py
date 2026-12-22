@@ -10,7 +10,7 @@ from pathlib import Path
 
 import comm
 
-KINDS = ("claude", "pi", "agy")
+KINDS = ("claude", "pi", "agy", "codex")
 # Only Claude gets a model by default, to keep a person's most expensive default out of a three-agent run.
 DEFAULT_MODELS = {"claude": "sonnet"}
 ROLES = ("lead", "builder", "reviewer", "advisor", "advisor2")
@@ -107,16 +107,16 @@ def parse_team(text):
 
 
 def auto_team(host=None, have=None):
-    """The agent you are in leads and, if it must, reviews; somebody else builds."""
+    """The agent you are in leads and, if it must, reviews; somebody else builds. One agent a role, never more."""
     have = installed() if have is None else have
     if not have:
-        raise comm.CommError("None of claude, pi or agy is on PATH, so there is nobody to ask.")
+        raise comm.CommError(f"None of {', '.join(KINDS)} is on PATH, so there is nobody to ask.")
     order = [k for k in have if k == host] + [k for k in have if k != host]
     if len(order) == 1:
         order *= 3  # separate sessions, so the reviewer still has not seen the builder's reasoning
     elif len(order) == 2:
         order.append(order[0])
-    return ",".join(order)
+    return ",".join(order[:3])
 
 
 def spec(team):
@@ -127,20 +127,34 @@ ALONE = "one agent, no swarm"
 ALONE_WHY = "best for a small bug with a clear request. Nobody is started and your request goes to one agent, as usual"
 
 
+def pays_per_use(kind):
+    """True when codex says it is logged in with an API key: every turn then costs money, not plan usage."""
+    if kind != "codex" or not shutil.which(kind):
+        return False
+    try:
+        r = subprocess.run([kind, "login", "status"], capture_output=True, text=True, timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "api key" in (r.stdout + r.stderr).lower()
+
+
 def team_options(host=None):
-    """[(team, why)], smallest first. More agents is a choice with a price, not a default."""
+    """[(team, who does what)], smallest first. Which is best changes with every model, so none is called that."""
     have = installed()
     if not have:
         return []
     me = host if host in have else have[0]
     others = [k for k in have if k != me]
+    cost = {k: " (billed per use)" if pays_per_use(k) else "" for k in have}
     alone = "claude:sonnet,claude:sonnet,claude:opus" if me == "claude" else f"{me},{me},{me}"
-    found = [(alone, f"{me} only. One login; " + ("another Claude model reviews" if me == "claude" else
-                                                  "one model in every role, unless you name others"))]
-    found += [(f"{me},{me},{k}", f"{me} plans and builds, {k} reviews. A second opinion where it counts most")
-              for k in others]
+    found = [(alone, f"{me} does everything{cost[me]}; " + ("another Claude model reviews" if me == "claude" else
+                                                          "one model in every role, unless you name others"))]
+    found += [(f"{me},{k}", f"{me} plans and reviews, {k} builds{cost[k]}") for k in others]
+    found += [(f"{me},{me},{k}", f"{me} plans and builds, {k} reviews{cost[k]}") for k in others]
     if len(others) > 1:
-        found.append((",".join([me, *others]), "all of them, one role each. The most opinions, and the longest wait"))
+        found.append((",".join([me, *others]), f"everyone{''.join(cost.values())}. The most opinions, and the longest "
+                                               "wait"))
     return [(spec(parse_team(team)), why) for team, why in found]
 
 
@@ -247,11 +261,12 @@ def doctor(cwd, host=None, team=None):
     have = installed()
     for kind in KINDS:
         if kind in have:
-            add("ok", kind, _version(kind))
+            add("ok", kind, _version(kind) + (", logged in with an API key: billed per use" if pays_per_use(kind)
+                                              else ""))
         else:
             add("warn", kind, "not on PATH; the others do its part")
     if not have:
-        add("fail", "agents", "install at least one of Claude Code, pi or Antigravity CLI")
+        add("fail", "agents", "install at least one of Claude Code, pi, Antigravity CLI or Codex CLI")
     top = repo_top(cwd)
     if top is None:
         add("fail", "repository", "this folder is not in a git repository; solve works in one (git init, then commit)")

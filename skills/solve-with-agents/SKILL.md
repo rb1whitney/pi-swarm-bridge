@@ -5,7 +5,7 @@ description: Suggests /swarm when a problem would profit from a second opinion o
 
 # Solving with several agents
 
-`/swarm` gives one problem to several coding agents (pi, Claude Code, Antigravity). They agree on a plan, the user
+`/swarm` gives one problem to several coding agents (pi, Claude Code, Antigravity, Codex). They agree on a plan, the user
 approves it, one agent builds it in a separate git worktree, another reviews it, and the user applies the diff.
 
 ## What you may do

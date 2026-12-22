@@ -58,11 +58,12 @@ class OmnigentTest(unittest.TestCase):
         self.assertEqual(self.posted[0]["data"]["content"][0]["text"], "two")
         self.assertEqual(backend.sessions, {"claude-lead": sid})
 
-    def test_agy_runs_as_a_direct_command(self):
+    def test_agy_and_codex_run_as_a_direct_command(self):
         backend = agents.OmnigentBackend(self.url, direct=agents.CliBackend())
-        with mock.patch.object(agents, "run", return_value=(0, "PASS", "")) as run:
-            answer = backend.turn({"name": "agy-reviewer", "kind": "agy", "model": "m"}, "x", ".", False)
-        self.assertEqual((answer, run.call_args.args[0][0], backend.sessions), ("PASS", "agy", {}))
+        for kind in ("agy", "codex"):
+            with mock.patch.object(agents, "run", return_value=(0, "PASS", "")) as run:
+                answer = backend.turn({"name": f"{kind}-reviewer", "kind": kind, "model": "m"}, "x", ".", False)
+            self.assertEqual((answer, run.call_args.args[0][0], backend.sessions), ("PASS", kind, {}))
 
     def test_silence_says_where_to_look(self):
         backend = agents.OmnigentBackend(self.url, {"claude-lead": "b" * 32}, poll=0.01)

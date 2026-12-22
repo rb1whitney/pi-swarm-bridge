@@ -20,13 +20,21 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(agents._parse_pi_models(raw), ["antigravity/gemini-4-neon", "openrouter/acme/big:free"])
         self.assertEqual(agents._parse_pi_models("No models available. Log in first."), [])
 
+    def test_codex_catalog_shows_what_its_own_picker_shows(self):
+        raw = json.dumps({"models": [{"slug": "a-1", "visibility": "list"}, {"slug": "b-1", "visibility": "hide"},
+                                     {"slug": "-x", "visibility": "list"}]})
+        self.assertEqual(agents._parse_codex_models(raw), ["a-1"])
+        for odd in ("", "[]", '{"models": 3}', '{"models": ["a"]}'):
+            self.assertEqual(agents._parse_codex_models(odd), [], odd)
+
 
 class CapabilitiesTest(Sandbox):
     def test_every_listed_model_can_be_used_in_a_team(self):
         code, out, _ = self.swarm("capabilities")
         self.assertEqual(code, 0)
         listed = [line.strip() for line in out.splitlines() if line.startswith("  ")]
-        self.assertEqual(listed, ["claude:sonnet", "claude:opus", "claude:haiku", "pi:acme/small-1", "agy:big-2-high"])
+        self.assertEqual(listed, ["claude:sonnet", "claude:opus", "claude:haiku", "pi:acme/small-1", "agy:big-2-high",
+                                  "codex:o-3"])
         for spec in listed:
             self.assertEqual(env.parse_team(f"{spec},{spec}")[1]["model"], spec.partition(":")[2])
 

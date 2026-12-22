@@ -261,7 +261,7 @@ def start(problem, top, root, args):
     if options:
         run.s.update(phase="asking", step="waiting for you", choosing=[env.ALONE, *(t for t, _ in options)],
                      questions=[f"{env.ALONE}: {env.ALONE_WHY}.",
-                                *(f"{t}: {why}. {so_far(t)}" for t, why in options)])
+                                *(f"{t}: {why}{so_far(t)}" for t, why in options)])
     run.save()
     run.post("swarm", "brief", f"PROBLEM\n{problem}\n\nCHECK: {check or 'none'}")
     comm._atomic_write(comm._topic_dir(root, topic) / BRIEF, problem + "\n")
@@ -273,7 +273,7 @@ def start(problem, top, root, args):
 
 def so_far(team):
     runs_, good = record.by_team([s for s in runs(None, everywhere=True) if not s.get("demo")]).get(team, (0, 0))
-    return f"So far right on the first build {good} of {runs_}" if runs_ else "No finished runs yet"
+    return f". So far right on the first build {good} of {runs_}" if runs_ else ""
 
 
 def take_team(run, text):
@@ -687,7 +687,7 @@ def cmd_team(args):
     team = env.choose_team(host=args.host)
     print(f"Team: {env.describe(team)}{'' if env.saved_team() else '  (not chosen yet; the next solve asks)'}")
     if not env.saved_team():
-        print("\n".join(f"  {t}: {why}. {so_far(t)}" for t, why in env.team_options(args.host)))
+        print("\n".join(f"  {t}: {why}{so_far(t)}" for t, why in env.team_options(args.host)))
     if env.same_model(team):
         print(f"Note: {env.same_model(team)}")
     return 0
