@@ -44,7 +44,7 @@ Then, on your own code:
 To choose who does what, `/swarm capabilities` lists the models each agent offers, and `/swarm team pi,claude:haiku,agy` sets the lead,
 the builder and the reviewer.
 
-Next, fix a real bug: **[the usage guide](docs/usage.md)** walks through six workflows on a small practice project, from a
+Next, fix a real bug: **[the usage guide](docs/usage.md)** walks through eight workflows on a small practice project, from a
 bug fix to several runs at once.
 
 ## What you see
@@ -74,6 +74,10 @@ bug fix to several runs at once.
 | `/swarm status` | Every solve in this repository |
 | `/swarm team [a,b,c\|auto]` | Show or set who leads, builds and reviews |
 | `/swarm capabilities [agent]` | List the models each installed agent offers |
+| `/swarm answer <text>` | Answer what the agents asked before planning |
+| `/swarm retro` | What the team has learned, and the lessons it suggests |
+| `/swarm learn` | Keep a suggested lesson; every agent follows it from then on |
+| `/swarm stats [--here]` | How each agent has done so far: turns, time, failures, reviews |
 | `/swarm doctor` | Check the setup |
 | `/swarm dashboard [--stop]` | The same view in your browser, on this machine only |
 | `/board [topic]` | Read what the agents wrote |

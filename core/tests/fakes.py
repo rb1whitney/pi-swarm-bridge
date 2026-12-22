@@ -18,6 +18,8 @@ import agents  # noqa: E402
 import comm  # noqa: E402
 import env  # noqa: E402
 import flow  # noqa: E402, F401  (for the tests)
+import record  # noqa: E402, F401
+import retro  # noqa: E402, F401
 import swarm  # noqa: E402
 
 # Every fake agent logs its call and answers by task; FAKE_* switches give the unhappy paths.
@@ -40,7 +42,11 @@ with open(os.environ["FAKE_LOG"], "a") as f:
 if os.environ.get("FAKE_DIE") == kind:
     print("no quota", file=sys.stderr); sys.exit(3)
 builds = Path(os.environ["FAKE_LOG"] + ".builds")
-if "propose a solution" in prompt:
+if "blameless retro" in prompt:
+    print(os.environ.get("FAKE_LESSON", "NONE"))
+elif "propose a solution" in prompt and "QUESTIONS" in prompt and os.environ.get("FAKE_ASK") == "1":
+    print("QUESTIONS\\n- Keep the old name? (yes, no; I would keep it)\\n- Which file?")
+elif "propose a solution" in prompt:
     Path("hook.json").write_text("touched by a hook")
     if os.environ.get("FAKE_EARLY") == "1":
         Path("app.txt").write_text("fixed too early")

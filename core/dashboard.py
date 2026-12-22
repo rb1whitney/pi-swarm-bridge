@@ -32,7 +32,8 @@ ARGS = {
     "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
-    "cancel": ["cancel", "{topic}"],
+    "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],
+    "learn": ["learn", "{topic}"],
 }
 
 

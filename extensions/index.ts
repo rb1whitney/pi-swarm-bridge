@@ -12,6 +12,9 @@ const COMMANDS: Record<string, string> = {
 	approve: "build the plan",
 	change: "change the plan or the result",
 	say: "tell working agents something",
+	answer: "answer what the agents asked",
+	retro: "what the team has learned",
+	learn: "keep the lesson the retro suggests",
 	diff: "look at the result",
 	apply: "put the result in your files, uncommitted",
 	discard: "drop the run",
@@ -19,6 +22,7 @@ const COMMANDS: Record<string, string> = {
 	status: "every solve in this repository",
 	team: "who leads, builds and reviews",
 	capabilities: "the models each agent offers",
+	stats: "how each agent has done so far",
 	doctor: "check the setup",
 	dashboard: "the same view in a browser, on this machine only",
 	help: "this list",
@@ -33,6 +37,8 @@ const ARGS: Record<string, (topic: string) => string[]> = {
 	apply: (t) => ["apply", t],
 	discard: (t) => ["discard", t],
 	cancel: (t) => ["cancel", t],
+	answer: (t) => ["answer", t, "--background", "--host", "pi", "-"],
+	learn: (t) => ["learn", t],
 };
 const SAID: Record<string, string> = {
 	demo: "A real run on a throwaway project with one bug. Your own files are not involved.",
@@ -40,6 +46,7 @@ const SAID: Record<string, string> = {
 	approve: "Building in a separate worktree. You get the tested and reviewed diff.",
 	change: "Passed on to the agents.",
 	say: "They read it on their next turn.",
+	answer: "Passed on. The plan comes next.",
 };
 const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
@@ -64,7 +71,7 @@ export function createExtension(core: Core = realCore) {
 
 		const widget = (ctx: ExtensionContext) => {
 			if (!ctx.hasUI) return;
-			const run = runs.find((r) => r.is_running) ?? runs.find((r) => r.phase === "planned" || r.phase === "done");
+			const run = runs.find((r) => r.is_running) ?? runs.find((r) => ["asking", "planned", "done"].includes(r.phase));
 			if (!run) return ctx.ui.setWidget("swarm", undefined);
 			const th = ctx.ui.theme;
 			const main = run.actions.find((a) => a.primary && a.enabled);
@@ -209,9 +216,9 @@ export function createExtension(core: Core = realCore) {
 					}
 					case "demo":
 						return tell(await command("demo", "", ctx, ""));
-					case "approve": case "apply": case "cancel": case "discard":
+					case "approve": case "apply": case "cancel": case "discard": case "learn":
 						return tell(await command(sub, "", ctx, rest));
-					case "change": case "say":
+					case "change": case "say": case "answer":
 						return tell(await command(sub, rest, ctx, ""));
 					case "diff":
 						focus = rest || (runs.find((r) => r.phase === "done")?.topic ?? "");
@@ -226,6 +233,10 @@ export function createExtension(core: Core = realCore) {
 						return print(["team", "--host", "pi", ...(rest ? [rest] : [])]);
 					case "capabilities":
 						return print(["capabilities", ...(rest ? [rest] : [])]);
+					case "retro":
+						return print(["retro", "--host", "pi"]);
+					case "stats":
+						return print(["stats", ...["--here", "--demos"].filter((o) => rest.split(/\s+/).includes(o))]);
 					case "doctor":
 						if (rest === "--live") ctx.ui.notify("Giving each agent of the team one tiny turn. This can take a minute or two.", "info");
 						return print(["doctor", "--host", "pi", ...(rest === "--live" ? ["--live"] : [])]);
@@ -266,15 +277,15 @@ export function createExtension(core: Core = realCore) {
 		pi.registerTool({
 			name: "swarm_read",
 			label: "Swarm",
-			description: "Read solves in this repository: their status, the plan or result of one, or the discussion between the agents. `capabilities` lists the models each installed agent offers.",
+			description: "Read solves in this repository: their status, the plan or result of one, or the discussion between the agents. `capabilities` lists the models each installed agent offers. `stats` counts turns, time, failures and reviews per agent.",
 			promptSnippet: "Read the status, plan, result or discussion of /swarm solves, and the models each agent offers",
 			promptGuidelines: ["Use swarm_read when the user asks about a swarm, a solve, its plan or what the agents said. Only the user starts, approves or applies a solve, with /swarm."],
 			parameters: Type.Object({
-				what: Type.Union([Type.Literal("status"), Type.Literal("show"), Type.Literal("board"), Type.Literal("diff"), Type.Literal("capabilities")]),
+				what: Type.Union([Type.Literal("status"), Type.Literal("show"), Type.Literal("board"), Type.Literal("diff"), Type.Literal("capabilities"), Type.Literal("stats")]),
 				topic: Type.Optional(Type.String({ description: "Name of the solve; needed for show" })),
 			}),
 			async execute(_id, params, _signal, _update, ctx) {
-				const topic = params.what === "capabilities" ? undefined : params.topic ?? (params.what === "show" ? current()?.topic : undefined);
+				const topic = params.what === "capabilities" || params.what === "stats" ? undefined : params.topic ?? (params.what === "show" ? current()?.topic : undefined);
 				if (topic?.startsWith("-")) throw new Error("not a topic name");
 				const r = await core([params.what, ...(topic ? [topic] : [])], ctx.cwd);
 				if (!r.ok) throw new Error(r.err);

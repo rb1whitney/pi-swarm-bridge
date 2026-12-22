@@ -55,11 +55,12 @@ class ActionTableTest(unittest.TestCase):
             self.assertTrue(action["user_only"])
 
     def test_every_action_has_one_key_and_text_ones_say_what_to_ask(self):
-        for phase, running in (("discussing", True), ("planned", False), ("done", False), ("failed", False)):
-            found = self.table(phase, running, plan_id="1")
+        for phase, running in (("discussing", True), ("asking", False), ("planned", False), ("done", False),
+                               ("failed", False)):
+            found = self.table(phase, running, plan_id="1", lesson={"who": "team", "text": "x"})
             self.assertEqual(len({a["key"] for a in found}), len(found))
             for a in found:
-                self.assertEqual(bool(a.get("input")), a["id"] in ("say", "change"), a)
+                self.assertEqual(bool(a.get("input")), a["id"] in ("say", "change", "answer"), a)
         self.assertEqual({a["id"]: a["key"] for a in swarm.START}, {"demo": "t", "solve": "n"})
 
 

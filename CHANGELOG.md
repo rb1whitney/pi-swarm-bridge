@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The lead can ask you up to three questions before it plans, when only you can decide. `answer` sends your reply.
+- A blameless retro: when the review or you send work back, the team looks at how it worked and suggests one lesson. It
+  reaches the agents only if you keep it with `learn`. `retro` lists what the team has learned.
+- `stats` shows how each agent has done so far: turns, time, failures, how often the review sent work back, and what you
+  changed or dropped. `--json` gives every turn to other tools.
+- A note when the builder and the reviewer run the same model, also when it is behind two different agents.
+
 ## [0.1.0] - 2026-12-22
 
 First public release.

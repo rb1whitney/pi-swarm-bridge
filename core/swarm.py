@@ -25,12 +25,15 @@ import agents  # noqa: E402
 import comm  # noqa: E402
 import env  # noqa: E402
 import flow  # noqa: E402
+import record  # noqa: E402
+import retro  # noqa: E402
 
 VERSION = "0.1.0"
 HOSTS = ("claude", "pi", "agy", "terminal")
 ACTIVE = ("discussing", "revising", "building")
 LABELS = {
-    "discussing": "discussing", "revising": "changing the plan", "planned": "plan ready", "building": "building",
+    "discussing": "discussing", "asking": "has questions for you",
+    "revising": "changing the plan", "planned": "plan ready", "building": "building",
     "done": "result ready", "failed": "stopped", "cancelled": "cancelled", "applied": "applied",
     "discarded": "discarded",
 }
@@ -132,15 +135,22 @@ def actions(state, running):
     change = action("change", "Change it", "c", input="What should be different?")
     if running:
         return [action("say", "Tell them", "s", input="What should they know?"), action("cancel", "Cancel", "x")]
+    if phase == "asking":
+        return [action("answer", "Answer", "r", primary=True, input="What should they know?"), discard]
+    lesson = state.get("lesson")
+    # The suggestion is the note, so every screen shows it, and doing nothing leaves it out.
+    learn = [action("learn", "Keep the lesson", "l", note=f"Blameless retro suggests, for "
+                    f"{retro.WHO[lesson['who']]}: {lesson['text']}")] if lesson else []
     if phase == "planned":
-        return [action("approve", "Build it", "b", primary=True), change, discard]
+        note = env.same_model(state.get("team") or [])
+        return [action("approve", "Build it", "b", primary=True, note=note), change, discard]
     if phase == "done":
         ready = state.get("review") == "PASS" and state.get("check_exit") == 0
         note = None if ready else "the tests or the review did not pass; look at the diff first"
         return [action("apply", "Apply to my files", "a", primary=ready, note=note),
-                action("diff", "See the diff", "d"), change, discard]
+                action("diff", "See the diff", "d"), change, *learn, discard]
     if phase in ("applied", "discarded"):
-        return []
+        return learn
     # Failed, cancelled or interrupted: a build can go again from the plan, talking cannot be resumed.
     again = action("approve", "Build again", "b", primary=True)
     if not state.get("plan_id"):
@@ -172,7 +182,8 @@ def describe(state):
         tdir = comm._topic_dir(state["root"], state["topic"])
         roster = {r["name"]: r["state"] for r in comm.status(tdir, state["topic"])["roster"]}
     keys = ("topic", "title", "phase", "step", "started", "updated", "check", "plan", "plan_id", "objections",
-            "worktree", "patch", "review", "check_exit", "check_before", "attempts", "files", "error", "host")
+            "worktree", "patch", "review", "check_exit", "check_before", "attempts", "files", "error", "host",
+            "questions")
     info = {k: state.get(k) for k in keys}
     end = time.time() if running else state["updated"]
     team = [{**m, "state": roster.get(m["name"], "waiting") if running else "waiting"} for m in state["team"]]
@@ -180,6 +191,8 @@ def describe(state):
                 actions=actions(state, running), requirements=state.get("requirements", []), brief=None)
     with contextlib.suppress(comm.CommError, OSError):
         info["brief"] = (comm._topic_dir(state["root"], state["topic"]) / BRIEF).read_text(encoding="utf-8").rstrip()
+    if state["phase"] == "asking":
+        info["summary"] = flow.ask_text(state["questions"])
     if state["phase"] in ("done", "applied"):
         info["ready"] = state.get("review") == "PASS" and state.get("check_exit") == 0
         if state["phase"] == "done" and Path(state["worktree"]).is_dir():
@@ -238,7 +251,7 @@ def start(problem, top, root, args):
         "topic": topic, "title": title, "root": str(root), "repo": str(top), "worktree": str(worktree), "base": base,
         "team": team, "backend": "omnigent" if args.omnigent else "cli", "check": check, "host": args.host,
         "notify": args.notify, "phase": "discussing", "step": "starting", "started": now, "updated": now,
-        "sessions": {}, "objections": {}, "noise": [],
+        "sessions": {}, "objections": {}, "noise": [], "turns": [], "demo": args.func is cmd_demo,
     }, path, backend)
     run.save()
     run.post("swarm", "brief", f"PROBLEM\n{problem}\n\nCHECK: {check or 'none'}")
@@ -297,6 +310,15 @@ def advance(topic, ask=False):
         try:
             if run.s["phase"] in ("discussing", "revising"):
                 run.discuss() if run.s["phase"] == "discussing" else run.revise()
+                if run.s["phase"] == "asking":
+                    print(f"\n{run.questions_text()}\n")
+                    text = input("Your answer (empty to answer later): ").strip() if ask else ""
+                    if not text:
+                        print(f"Answer them: {run.hint('answer')} <your answer>")
+                        return 0
+                    run.post(flow.USER, "reply", text)
+                    run.save(phase="discussing")
+                    run.discuss()
                 print(f"\n{run.plan_text()}\n")
                 if not ask or input("Build this plan? [y/N] ").strip().lower() != "y":
                     print(f"Nothing is built yet.\nBuild it:  {run.hint('approve')}\n"
@@ -316,6 +338,8 @@ def advance(topic, ask=False):
                 run.notify(f"{topic} stopped: {reason}")
             raise comm.CommError(reason) from exc
     print(f"\n{run.summary()}")
+    if run.s.get("lesson"):
+        print(f"\n{run.lesson_text()}\nKeep it for next time: {run.hint('learn')}")
     return 0 if run.ready or (run.s["review"] == "PASS" and run.s["check_exit"] is None) else 1
 
 
@@ -330,6 +354,54 @@ def cmd_approve(args):
     run.save(phase="building", step="starting", error=None, notify=args.notify or run.s.get("notify"))
     run.post("swarm", "reply", f"The user approved plan {run.s['plan_id']}.")
     return go(run, args)
+
+
+def cmd_answer(args):
+    run = load(args.topic)
+    text = (sys.stdin.read() if args.text == ["-"] else " ".join(args.text)).strip()
+    if not text:
+        raise comm.CommError("Say what they should know. \"You decide\" is an answer too.")
+    if run.s["phase"] != "asking":
+        raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; nobody is waiting for an answer.")
+    run.backend.check(run.team)
+    run.post(flow.USER, "reply", text)
+    run.save(phase="discussing", step="starting", notify=args.notify or run.s.get("notify"))
+    return go(run, args)
+
+
+def cmd_learn(args):
+    """Keep what the retro suggested, or the user's own words. Only what the user keeps reaches the agents."""
+    run = load(args.topic)
+    lesson = run.s.get("lesson") or {}
+    text = (sys.stdin.read() if args.text == ["-"] else " ".join(args.text)).strip()
+    if not text and not lesson:
+        raise comm.CommError("No lesson is waiting here. Add your own words, for example: builder: add a test first")
+    who, words = (retro.parse(text) or (lesson.get("who", "project"), comm._printable(" ".join(text.split()), 240))
+                  ) if text else (lesson["who"], lesson["text"])
+    where = retro.keep(who, words, run.s["repo"])
+    if lesson and not is_running(run.s):
+        run.save(lesson=None)
+    print(f"Kept for {retro.WHO[who]}: {words}\nEdit or remove it in {where}")
+    return 0
+
+
+def cmd_retro(args):
+    """What the team has learned, and what the last retros suggest."""
+    waiting = [s for s in runs(env.board_root(args.cwd)) if s.get("lesson")]
+    have = False
+    for who, title in (("project", "This project"), ("team", "The team, in every project")):
+        where = retro.path(who, args.cwd)
+        found = retro.read(where)
+        if found:
+            have = True
+            print(f"{title} ({where})\n" + "\n".join(f"  {w}: {text}" for w, text in found) + "\n")
+    for state in waiting:
+        print(f"Suggested after {state['topic']}, for {retro.WHO[state['lesson']['who']]}: {state['lesson']['text']}\n"
+              f"  keep it: {flow.command_for(args.host or state.get('host'), 'learn', state['topic'])}")
+    if not have and not waiting:
+        print("No lessons yet. When a build is sent back, by the review or by you, the team holds a blameless "
+              "retro and suggests one. You decide whether to keep it.")
+    return 0
 
 
 def cmd_change(args):
@@ -347,7 +419,9 @@ def cmd_change(args):
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; only a plan or a result can be changed.")
     run.backend.check(run.team)
     run.post(flow.USER, "reply", text.strip())
-    run.save(**update, step="starting", notify=args.notify or run.s.get("notify"))
+    # What the user sent back says more about the agents than their own reviews do.
+    changes = [*run.s.get("changes", []), "plan" if run.s["phase"] == "planned" else "result"]
+    run.save(**update, changes=changes, step="starting", notify=args.notify or run.s.get("notify"))
     return go(run, args)
 
 
@@ -475,7 +549,8 @@ def cmd_status(args):
         host = args.host or state.get("host")
         for a in info["actions"]:
             if a["enabled"]:
-                more = {"say": " <what to say>", "change": " <what to change>"}.get(a["id"], "")
+                more = {"say": " <what to say>", "change": " <what to change>",
+                        "answer": " <your answer>"}.get(a["id"], "")
                 print(f"  {a['label'].lower():<18} {flow.command_for(host, a['id'], info['topic'])}{more}")
     return 0
 
@@ -483,8 +558,12 @@ def cmd_status(args):
 def cmd_show(args):
     """The plan or the result, whichever is newest."""
     run = load(args.topic)
-    if run.s["phase"] == "done":
+    if run.s["phase"] == "asking":
+        print(f"{run.questions_text()}\n\nAnswer them: {run.hint('answer')} <your answer>")
+    elif run.s["phase"] == "done":
         print(run.summary())
+        if run.s.get("lesson"):
+            print(f"\n{run.lesson_text()}\nKeep it for next time: {run.hint('learn')}")
     elif run.s.get("plan"):
         print(run.plan_text())
     else:
@@ -554,6 +633,18 @@ def cmd_team(args):
         env.save_team(args.team)
     team = env.choose_team(host=args.host)
     print(f"Team: {env.describe(team)}{'' if env.saved_team() else '  (picked from what is installed)'}")
+    if env.same_model(team):
+        print(f"Note: {env.same_model(team)}")
+    return 0
+
+
+def cmd_stats(args):
+    root = env.board_root(args.cwd)
+    states, text = record.report(runs(root, everywhere=not args.here), args.demos)
+    if args.json:
+        print(json.dumps({"schema_version": 1, "runs": [record.pack(s) for s in states]}))
+    else:
+        print(text)
     return 0
 
 
@@ -737,6 +828,11 @@ def parser():
     runs_agents(add("approve", cmd_approve, "build the plan", "maybe"))
     p = runs_agents(add("change", cmd_change, "say what to change in a plan or a result", "one"))
     p.add_argument("text", nargs="*", help="'-' reads it from stdin")
+    p = runs_agents(add("answer", cmd_answer, "answer what the agents asked before planning", "one"))
+    p.add_argument("text", nargs="*", help="'-' reads it from stdin")
+    add("retro", cmd_retro, "what the team has learned, and the lessons it suggests")
+    p = add("learn", cmd_learn, "keep a lesson from a retro, or your own words", "one")
+    p.add_argument("text", nargs="*", help="other words, optionally with who they are for, as in `reviewer: ...`")
     p = add("say", cmd_say, "add a remark while agents work; they read it on their next turn", "one")
     p.add_argument("text", nargs="*", help="'-' reads it from stdin")
     add("diff", cmd_diff, "show the result as a diff", "maybe")
@@ -757,6 +853,10 @@ def parser():
     p = add("capabilities", cmd_capabilities, "list the models each installed agent offers")
     p.add_argument("agent", nargs="?", choices=env.KINDS, help="only this one")
     p.add_argument("--json", action="store_true")
+    p = add("stats", cmd_stats, "how each agent has done so far, from the runs on this machine")
+    p.add_argument("--here", action="store_true", help="only this repository")
+    p.add_argument("--demos", action="store_true", help="count demo runs too")
+    p.add_argument("--json", action="store_true", help="every turn and review, without problems, plans or code")
     p = add("doctor", cmd_doctor, "check that everything is in place")
     p.add_argument("--team", help="check this team instead of the saved one")
     p.add_argument("--live", action="store_true",

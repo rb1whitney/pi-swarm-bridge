@@ -106,10 +106,12 @@ test("the model can read but has no way to start, approve or apply", async () =>
 	assert.deepEqual([...tools.keys()], ["swarm_read", "swarm_post", "swarm_wait"]);
 	const tool = tools.get("swarm_read");
 	const allowed = tool.parameters.properties.what.anyOf.map((x: { const: string }) => x.const);
-	assert.deepEqual(allowed, ["status", "show", "board", "diff", "capabilities"]);
+	assert.deepEqual(allowed, ["status", "show", "board", "diff", "capabilities", "stats"]);
 	assert.equal((await tool.execute("1", { what: "status" }, undefined, undefined, ctx)).content[0].text, "status text");
 	await tool.execute("1", { what: "capabilities", topic: "ignored" }, undefined, undefined, ctx);
 	assert.deepEqual(ran("capabilities"), [["capabilities"]]);
+	await tool.execute("1", { what: "stats", topic: "ignored" }, undefined, undefined, ctx);
+	assert.deepEqual(ran("stats"), [["stats"]]);
 	await assert.rejects(tool.execute("1", { what: "show", topic: "--all" }, undefined, undefined, ctx), /not a topic/);
 	assert.equal(ran("approve").length, 0);
 	close();

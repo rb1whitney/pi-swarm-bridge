@@ -34,7 +34,7 @@ flowchart TB
     You -->|"6. approve, change, apply"| Flow
 ```
 
-1. **Discuss.** The lead reads the code and proposes a fix. The others answer AGREE or OBJECT with file and line. The lead
+1. **Discuss.** The lead reads the code and proposes a fix. If something is open that only you can decide, it asks you first, once. The others answer AGREE or OBJECT with file and line. The lead
    writes the final plan, and anyone who objected says whether they still do. Everyone only reads in this phase.
 2. **You decide.** You see the plan, open objections, and the command that will test it. Nothing is built before you
    approve. You can also say what to change.
@@ -52,6 +52,30 @@ its prompt. No session has to stay alive. With `--omnigent`, turns go to session
 
 The agent you work in leads. With one kind of agent installed, it fills all three roles. With two, the lead also
 reviews. Set your own with `team`, for example `claude:haiku,pi,agy` (lead, builder, reviewer).
+
+Two agents can still be one model: pi and Antigravity also run Claude models. When the builder and the reviewer share
+one, `team`, `doctor` and the plan say so. It is a note, and nothing is blocked.
+
+## The blameless retro
+
+When a build is sent back, by the review or by you, the lead gets one more short turn. It is given the facts from the
+record and asked what about the way of working let it happen, never which agent is at fault. It may suggest one lesson:
+
+- **For the team**, the lead, the builder or the reviewer: how they work. These go with the team into every repository.
+- **For the project**: a lasting fact about the code or what you want. These stay with that repository.
+
+Nothing is learned without you. `/swarm learn` keeps the lesson, and doing nothing leaves it out; the
+[usage guide](usage.md#workflow-8-learn-from-a-run-that-went-wrong) lists the choices. Kept lessons are given to the
+agents they are for on every turn. They are plain text files in `~/.config/agent-comm/lessons/`, at most 20 each, and
+yours to edit. They are not in the repository, so a project you clone cannot bring its own. A run without trouble has no
+retro and costs nothing extra.
+
+## The record
+
+Every turn is noted with the agent, its model, the job, the seconds it took and whether it worked. Every review is noted
+with its verdict and the test result. `/swarm stats` adds them up for all repositories on this machine. It stays on this
+machine, and it cannot tell what a turn cost, because the agents do not say. An agent that has done few runs has no record
+worth comparing yet, and the output says that too.
 
 ## The live view
 

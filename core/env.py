@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,10 @@ def board_root(cwd):
     if named:
         path = Path(named).expanduser()
         return path if path.is_absolute() else Path(cwd) / path
+    return main_checkout(cwd) / ".agent" / "comm"
+
+
+def main_checkout(cwd):
     base = repo_top(cwd) or Path(cwd)
     try:
         common = Path(cwd, git(cwd, "rev-parse", "--git-common-dir").strip()).resolve()
@@ -43,7 +48,7 @@ def board_root(cwd):
             base = common.parent
     except (comm.CommError, OSError):
         pass
-    return base / ".agent" / "comm"
+    return base
 
 
 def state_dir():
@@ -120,6 +125,32 @@ def choose_team(text=None, host=None):
 
 def describe(team):
     return ", ".join(f"{m['name']}{' [' + m['model'] + ']' if m['model'] else ''}" for m in team)
+
+
+def model_name(member):
+    """The model behind a name, or None when only the agent's own settings know. pi and agy also run Claude models."""
+    if not member["model"]:
+        return None
+    text = member["model"].lower().rsplit("/", 1)[-1]
+    claude = re.search(r"opus|sonnet|haiku|fable|mythos", text)
+    if claude:
+        return f"Claude {claude.group().capitalize()}"
+    return re.sub(r"-(minimal|low|medium|high|xhigh|max)$", "", text)
+
+
+def same_model(team):
+    """A warning when builder and reviewer share a model, whatever agent it runs in; None if not, or not known."""
+    if len(team) < 2:
+        return None
+    builder, reviewer = team[1], team[2] if len(team) > 2 else team[0]
+    name = model_name(builder)
+    if name != model_name(reviewer) or (name is None and builder["kind"] != reviewer["kind"]):
+        return None
+    other = [k for k in installed() if k not in (builder["kind"], reviewer["kind"])
+             and not (k == "claude" and (name or "").startswith("Claude"))]
+    idea = f"{other[0]} could review instead" if other else "`capabilities` lists others"
+    return f"builder and reviewer both run {name or builder['kind'] + ' with its default model'}, so they can miss " \
+           f"the same things; {idea}"
 
 
 # --- test command and dependencies ---------------------------------------------------------------
@@ -211,7 +242,10 @@ def doctor(cwd, host=None, team=None):
             f"will run: {check}" if check else "no test command found; add one with --check \"your command\"")
     if have:
         try:
-            add("ok", "team", describe(choose_team(team, host)))
+            chosen = choose_team(team, host)
+            add("ok", "team", describe(chosen))
+            if same_model(chosen):
+                add("warn", "models", same_model(chosen))
         except comm.CommError as exc:
             add("fail", "team", str(exc))
     root = board_root(cwd)

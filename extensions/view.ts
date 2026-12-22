@@ -117,6 +117,8 @@ export class SwarmView implements Component {
 				lines.push(...wrapTextWithAnsi(th.fg("warning", `Still objects, ${name}: ${oneLine(text.replace(/^\W*OBJECT\W*/, ""), 300)}`), width));
 			}
 			lines.push(th.fg("muted", run.check ? `Will be tested with: ${run.check}` : "No test command found, so nothing will be tested."));
+		} else if (run.phase === "asking") {
+			lines.push(...wrapTextWithAnsi(clean(run.summary ?? ""), width));
 		} else if (run.phase === "done") {
 			const summary = clean(run.summary ?? "").split("\n").filter((l) => !/^- (See|Keep|Change|Drop) it/.test(l));
 			lines.push(...wrapTextWithAnsi(th.fg(run.ready ? "success" : "warning", summary[0] ?? ""), width), ...wrapTextWithAnsi(summary.slice(1).join("\n"), width));

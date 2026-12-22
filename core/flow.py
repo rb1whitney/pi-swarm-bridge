@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -13,12 +14,14 @@ from pathlib import Path
 import agents
 import comm
 import env
+import retro
 
 MAX_FIXES = 2
 CHECK_SECONDS = int(os.environ.get("SWARM_CHECK_SECONDS", "1800"))
 THREAD_CHARS = 40_000
 DIFF_CHARS = 60_000
 TAIL_CHARS = 6_000
+RETRO_SECONDS = 120
 USER = "human"  # the board name the person's own words are posted under
 
 
@@ -42,6 +45,19 @@ def tidy_answer(answer):
     answer = re.sub(r"\A\s*\[[^\]\n]{1,80}\]\s*\n+", "", answer)
     # Some models turn every file name into a link to the temporary worktree; the name alone reads better.
     return re.sub(r"\[([^\]\n]+)\]\(file://[^)\n]*\)", r"\1", answer)
+
+
+def questions(answer):
+    """The lead's questions to the user, when it asked instead of proposing."""
+    lines = [line.strip() for line in answer.splitlines() if line.strip()]
+    if not lines or not re.fullmatch(r"\W*QUESTIONS\W*", lines[0]):
+        return []
+    found = [re.match(r"(?:[-*]|\d+[.)])\s*(.+)", line) for line in lines[1:]]
+    return [comm._printable(m.group(1), 500) for m in found if m][:3]
+
+
+def ask_text(found):
+    return text_only("\n".join(["Before they plan, the agents want to know:", *(f"- {q}" for q in found)]))
 
 
 def checklist(review):
@@ -129,9 +145,20 @@ class Flow:
 
     # --- asking agents ---
 
-    def ask(self, member, task, extra="", write=False):
+    def record(self, member, job, began, outcome):
+        turn = {"kind": member["kind"], "model": member["model"], "job": job, "seconds": round(time.time() - began, 1),
+                "outcome": outcome}
+        with self._lock:
+            self.s.setdefault("turns", []).append(turn)
+        self.save()
+
+    def ask(self, member, task, extra="", write=False, job="talk"):
         mark = secrets.token_hex(6)
         scope = "Edit files only inside the current folder." if write else "Read-only: do not change any file."
+        lessons = retro.for_turn(self.s["repo"], member["role"], job)
+        if lessons:
+            task = (f"{task}\nLessons this team learned earlier and the user approved; follow them unless the request "
+                    f"says otherwise:\n{lessons}")
         prompt = (
             f"You are {member['name']} ({member['role']}) in a group of agents solving one problem on a shared "
             f"board. Team: {', '.join(m['name'] for m in self.team)}.\n{scope} Do not run shell commands (the checks "
@@ -146,9 +173,24 @@ class Flow:
         tdir = comm._topic_dir(self.root, self.topic)
         role = "lead" if member is self.lead else "member"
         comm.write_roster(tdir, member["name"], state="working", role=role)
+        began, outcome = time.time(), "failed"
         try:
-            return tidy_answer(self.backend.turn(member, prompt, self.work, write))
+            if job == "retro":  # needs no code, and must not touch what was just reviewed
+                with tempfile.TemporaryDirectory(prefix="swarm-retro-") as folder:
+                    answer = agents.CliBackend().turn(member, prompt, folder, False, seconds=RETRO_SECONDS)
+            else:
+                answer = self.backend.turn(member, prompt, self.work, write)
+            answer = tidy_answer(answer)
+            outcome = "ok"
+            return answer
+        except comm.CommError as exc:
+            outcome = "cancelled" if agents._stopping else "timeout" if "timed out" in str(exc) else "failed"
+            raise
+        except BaseException:
+            outcome = "cancelled"
+            raise
         finally:
+            self.record(member, job, began, outcome)
             comm.write_roster(tdir, member["name"], state="waiting", role=role)
             if getattr(self.backend, "sessions", None):
                 self.save(sessions=self.backend.sessions)
@@ -175,9 +217,20 @@ class Flow:
     def discuss(self):
         others = self.team[1:]
         self.step(f"{self.lead['name']} reads the code and proposes a solution")
-        self.post(self.lead["name"], "proposal", self.ask(self.lead, (
-            "Read the relevant code and propose a solution in under 250 words: cause with file and line, the "
-            "smallest change that fixes it, files to change, and how to test it.")))
+        task = ("Read the relevant code and propose a solution in under 250 words: cause with file and line, the "
+                "smallest change that fixes it, files to change, and how to test it.")
+        if not self.s.get("asked"):
+            task += (" Only if the request leaves open something that the code cannot tell you, that the user has to "
+                     "decide, and that would change the solution, ask instead of guessing: make the first line "
+                     "QUESTIONS, then up to three lines starting with `- `, each one short question with the choices "
+                     "you see and the one you would take. Most requests need no question.")
+        proposal = self.ask(self.lead, task)
+        asked = [] if self.s.get("asked") else questions(proposal)
+        self.post(self.lead["name"], "reply" if asked else "proposal", proposal)
+        if asked:
+            self.save(phase="asking", step="waiting for you", questions=asked, asked=True)
+            self.notify(f"{self.questions_text()}\nShow the user the questions; only the user answers them.")
+            return
         self.step(f"{' and '.join(m['name'] for m in others)} check the proposal")
         answers = self.ask_all(others, (
             "Check the proposal against the code. First line: AGREE or OBJECT. Then, in under 150 words, only what "
@@ -186,7 +239,11 @@ class Flow:
             raise comm.CommError("No other agent answered, so there was no discussion. See the board.")
         objectors = [m for m in others if m["name"] in answers
                      and verdict(answers[m["name"]], ("AGREE", "OBJECT")) != "AGREE"]
+        self.save(opinions={"asked": len(answers), "objected": len(objectors)})
         self.settle(objectors)
+
+    def questions_text(self):
+        return ask_text(self.s["questions"])
 
     def revise(self):
         self.before = set(changed_files(self.work, self.s["base"]))
@@ -230,6 +287,8 @@ class Flow:
         lines = [f"PLAN for {self.topic}", "", text_only(self.s["plan"]), ""]
         lines += [f"Still objects, {n}: {text_only(t)}\n" for n, t in self.s["objections"].items()]
         lines.append(f"Check: {self.s['check'] or 'none, so nothing will be tested'}")
+        if env.same_model(self.team):
+            lines.append(f"Note: {env.same_model(self.team)}")
         return "\n".join(lines)
 
     # --- phase 2: build, check, review ---
@@ -270,6 +329,10 @@ class Flow:
     def build(self):
         builder, reviewer = self.builder["name"], self.reviewer["name"]
         request = self.s.pop("request", None)
+        sent_back = ("The user looked at the result and sent it back." if request else
+                     "The user sent the plan back before approving it." if "plan" in self.s.get("changes", []) else "")
+        began = len(self.s.get("rounds", []))
+        self.save(lesson=None, lessons_used=len(retro.kept(self.s["repo"])))
         if request:
             task = ("The user looked at the result and wants something changed: do what their latest post asks, and "
                     "no more.")
@@ -286,8 +349,10 @@ class Flow:
         for attempt in range(1, MAX_FIXES + 2):
             again = f", attempt {attempt}" if attempt > 1 else ""
             self.step(f"{builder} builds{again}")
-            self.post(builder, "done", self.ask(self.builder, task, feedback, write=True))
+            built = self.ask(self.builder, task, feedback, write=True, job="build")
+            self.post(builder, "done", built)
             if not self.diff().strip():
+                self.s["turns"][-1]["outcome"] = "no_edit"
                 raise comm.CommError(
                     f"{builder} changed no files. The board has its answer. If it may not edit files, `doctor --live` "
                     "says so, and `team` sets another builder for the next solve.")
@@ -306,7 +371,8 @@ class Flow:
                 "for a real defect, an unmet requirement, a missed part of the plan or a failing check caused by the "
                 "diff; list each with file and line. Put minor remarks at the end."),
                 f"\nTHE USER'S REQUEST, WORD FOR WORD\n{self.brief()}\n\nDIFF\n{readable[:DIFF_CHARS]}"
-                + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else ""))
+                + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else ""),
+                job="review")
             self.post(reviewer, "reply", review)
             result = verdict(review, ("PASS", "CHANGES"))
             requirements = checklist(review)
@@ -320,17 +386,39 @@ class Flow:
             self.out(f"  {reviewer}: {result or 'unclear'}")
             patch = self.path.with_suffix(".patch")
             comm._atomic_write(patch, diff)
-            self.save(check_exit=code, review=result, attempts=attempt, patch=str(patch), fingerprint=mark,
-                      requirements=requirements,
+            rounds = [*self.s.get("rounds", []), {"check_exit": code, "review": result,
+                                                  "unmet": sum(not r["met"] for r in requirements)}]
+            self.save(rounds=rounds, check_exit=code, review=result, attempts=attempt, patch=str(patch),
+                      fingerprint=mark, requirements=requirements,
                       files=[f for f in changed_files(self.work, self.s["base"]) if f not in self.s["noise"]])
             if result == "PASS" and code in (0, None):
                 break
             task = ("Fix the problems found by the check and the review, changing as little as possible. If you think "
                     "a finding is wrong, leave the code and say why.")
             feedback = f"\nCURRENT DIFF\n{readable[:DIFF_CHARS]}"
+        self.look_back(retro.trouble(self.s, self.s["rounds"][began:], sent_back))
         self.save(phase="done", step="waiting for you")
         self.post("swarm", "done", self.summary())
         self.notify(self.summary())
+
+    def look_back(self, facts):
+        """A blameless retro, only when something went wrong. It suggests one lesson; the user keeps it or does not."""
+        if not facts or self.s.get("demo"):
+            return
+        self.step("the team holds a blameless retro")
+        try:
+            found = retro.parse(self.ask(self.lead, retro.TASK.format(facts="\n".join(f"- {f}" for f in facts)),
+                                         job="retro"))
+        except (comm.CommError, OSError, KeyboardInterrupt) as exc:
+            self.out(f"  no retro: {exc}")  # the result is there either way
+            return
+        # Not on the board: agents read that, and nobody has approved this yet.
+        if found and found not in retro.kept(self.s["repo"]):
+            self.save(lesson={"who": found[0], "text": found[1]})
+
+    def lesson_text(self):
+        lesson = self.s.get("lesson")
+        return f"Blameless retro suggests, for {retro.WHO[lesson['who']]}: {lesson['text']}" if lesson else ""
 
     @property
     def ready(self):

@@ -26,7 +26,8 @@ ARGS = {
     "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
-    "cancel": ["cancel", "{topic}"],
+    "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],
+    "learn": ["learn", "{topic}"],
 }
 
 
@@ -247,6 +248,7 @@ class View:
             for name, said in (run.get("objections") or {}).items():
                 lines += self._wrap(f"Still objects, {name}: {said}", width)
             lines.append(f"Will be tested with: {run['check']}" if run.get("check") else "No test command was found.")
+            lines += self._wrap("\n".join(a["note"] for a in run["actions"] if a["note"]), width)
         elif run.get("summary"):
             kept = [line for line in run["summary"].split("\n") if not re.match(r"- (See|Keep|Change|Drop) it", line)]
             lines += self._wrap("\n".join(kept), width)
