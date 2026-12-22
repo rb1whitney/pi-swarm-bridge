@@ -242,11 +242,13 @@ def start(problem, top, root, args):
         raise comm.CommError(f"{top} has no commit yet. Make one first, so there is something to build on.") from None
     if args.notify:
         comm._name(args.notify, "notify")
-    team = env.choose_team(args.team, args.host)
     # Asked once, by a run a person is sitting in front of. A script gets the agents that are there.
     demo = args.func is cmd_demo
     person = args.ask or args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
-    ask, teams = look_around(args.host, demo) if person and not (args.team or env.saved_team()) else ([], [])
+    # A demo asks even with a saved team: that one may have been picked in another agent, which would then lead here.
+    asks = person and not args.team and (demo or not env.saved_team())
+    ask, teams = look_around(args.host, demo) if asks else ([], [])
+    team = env.parse_team(env.auto_team(args.host)) if asks else env.choose_team(args.team, args.host)
     backend = agents.backend("omnigent" if args.omnigent else "cli")
     backend.check(team)
     topic = args.topic or slug(problem)
@@ -656,6 +658,8 @@ def cmd_status(args):
     for state in found:
         info = describe(state)
         print(f"{info['topic']}  {info['label']}, {ago(info['seconds'])}\n  {info['title']}")
+        if info["team"]:
+            print(f"  team: {env.describe(info['team'])}")
         if info["is_running"]:
             print(f"  now: {info['step']}")
         elif info["error"] and info["phase"] in ("failed", "cancelled"):
@@ -844,7 +848,8 @@ def cmd_watch(args):
 
     cwd = str(Path(args.cwd).resolve())
     if args.window:
-        cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "watch", "--cwd", cwd]
+        cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "watch", "--cwd", cwd,
+               *(["--host", args.host] if args.host else [])]
         launch = watch.window_command(cmd)
         if not launch:
             print("No terminal to open it in was found. Run this in a second terminal:\n" + " ".join(cmd))
@@ -855,7 +860,7 @@ def cmd_watch(args):
         return 0
     if not sys.stdout.isatty():
         raise comm.CommError("watch needs a terminal; from an agent, use watch --window.")
-    watch.run_curses(cwd)
+    watch.run_curses(cwd, args.host)
     return 0
 
 

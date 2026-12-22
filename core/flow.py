@@ -59,7 +59,7 @@ def questions(answer):
 
 def ask_text(state):
     if state.get("choosing"):
-        kept = ("This team is for the demo only; your first solve asks again." if state.get("demo") else
+        kept = ("This team is for the demo only; it is not saved." if state.get("demo") else
                 "Your team is kept for every repository; `team` changes it.")
         lines = ["Who should work on this? Nobody has started yet.", *state["questions"], kept]
     else:

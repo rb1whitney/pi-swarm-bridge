@@ -7,7 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 - The first solve shows your agents and their models, offers a few ways to start and asks who should work on it, before
   any agent starts. It used to include every agent that was installed. `none` means no swarm. `stats` compares teams.
-- `demo` asks who should work on it too, when you have no saved team. The answer is for that demo only. A solve started
+- `demo` always asks who should work on it, and starts with teams led by the agent you are in, whatever team is saved.
+  The answer is for that demo only. A solve started
   from the live view or the dashboard asks as well.
 - Codex can be in a team, as `codex` or `codex:model`. The question says so when it is billed per use.
 - The others now try to break the lead's proposal and must show the input that does it, instead of giving an opinion.

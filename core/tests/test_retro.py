@@ -186,13 +186,27 @@ class WhoTest(Sandbox):
         self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
         self.assertIsNone(env.saved_team())
 
-    def test_a_script_and_a_saved_or_named_team_are_not_asked(self):
+    def test_the_agent_you_are_in_leads_its_own_demo_whatever_team_is_saved(self):
+        env.save_team("claude:haiku,pi,claude:haiku")
+        for host in ("agy", "pi", "claude"):
+            self.demo(f"d-{host}", "--host", host)
+            state = self.state(f"d-{host}")
+            self.assertEqual(state["phase"], "asking")
+            for team in state["choosing"]:
+                self.assertEqual(env.parse_team(team)[0]["name"], f"{host}-lead")
+        self.swarm("answer", "d-agy", "1")
+        self.assertEqual({m["kind"] for m in self.state("d-agy")["team"]}, {"agy"})
+        self.assertIn("team: agy-lead", self.swarm("status", "d-agy")[1])
+        self.assertNotIn("team:", self.swarm("status", "d-pi")[1])  # nobody was chosen there yet
+        self.assertEqual(env.saved_team(), "claude:haiku,pi,claude:haiku")
+
+    def test_a_script_and_a_named_team_are_not_asked(self):
         self.plan()
         self.assertEqual(self.state()["phase"], "planned")
         self.demo("d1")
         self.assertEqual(self.state("d1")["phase"], "planned")
         env.save_team("claude,pi")
-        self.demo("d2", "--host", "claude")
+        self.demo("d2", "--host", "claude", "--team", "pi,pi")
         self.assertEqual(self.state("d2")["phase"], "planned")
         env.save_team(None)
         self.swarm("solve", "x", "--topic", "t2", "--host", "claude", "--team", "pi,pi")
