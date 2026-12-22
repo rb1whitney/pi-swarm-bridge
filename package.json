@@ -1,0 +1,73 @@
+{
+  "name": "pi-swarm-bridge",
+  "version": "0.1.0",
+  "description": "Give one problem to pi, Claude Code and Antigravity together: they agree on a plan, you approve it, one builds, another reviews.",
+  "type": "module",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-extension",
+    "swarm",
+    "multi-agent",
+    "claude-code",
+    "antigravity",
+    "code-review",
+    "worktree"
+  ],
+  "author": "rb1whitney (https://github.com/rb1whitney)",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/rb1whitney/pi-swarm-bridge.git"
+  },
+  "homepage": "https://github.com/rb1whitney/pi-swarm-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/rb1whitney/pi-swarm-bridge/issues"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "os": [
+    "linux",
+    "darwin"
+  ],
+  "files": [
+    "extensions",
+    "skills",
+    "core/*.py",
+    "core/*.json",
+    "core/*.md",
+    "docs",
+    "assets",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "core/web"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/index.ts"
+    ],
+    "skills": [
+      "./skills"
+    ],
+    "image": "https://raw.githubusercontent.com/rb1whitney/pi-swarm-bridge/main/assets/plan.png"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test:extension": "node --test \"test/*.test.ts\"",
+    "test:core": "python3 -B core/verify.py && python3 -B -m unittest discover -s core/tests",
+    "test": "npm run typecheck && npm run test:extension && npm run test:core"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@earendil-works/pi-tui": "^1.10.0",
+    "@types/node": "^22.19.0",
+    "typebox": "^1.3.0",
+    "typescript": "^5.9.0"
+  }
+}

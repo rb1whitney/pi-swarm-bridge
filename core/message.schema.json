@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-comm-protocol/message/1",
+  "title": "agent-comm-protocol message frontmatter (schema 1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "seq",
+    "topic",
+    "ts",
+    "from",
+    "to",
+    "type",
+    "origin",
+    "reply_to"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9]{3,}-[a-z][a-z0-9_-]{0,31}$"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "topic": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "from": {
+      "$ref": "#/$defs/name"
+    },
+    "to": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/name"
+      }
+    },
+    "type": {
+      "enum": [
+        "brief",
+        "reply",
+        "proposal",
+        "decision",
+        "handoff",
+        "blocker",
+        "done",
+        "ack",
+        "handshake",
+        "shutdown"
+      ]
+    },
+    "origin": {
+      "$ref": "#/$defs/name"
+    },
+    "reply_to": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]{3,}-[a-z][a-z0-9_-]{0,31}$"
+    },
+    "sig": {
+      "type": "string",
+      "pattern": "^hmac-sha256:[0-9a-f]{64}$",
+      "description": "Optional HMAC-SHA256 over canonical JSON of the required fields plus body, keyed by the board key."
+    }
+  },
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    }
+  }
+}

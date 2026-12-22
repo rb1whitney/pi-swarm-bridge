@@ -1,0 +1,24 @@
+name: core-sync
+# The three plugins carry the same core/. Weekly instead of on every change, because they are merged one after another.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    # Cloning the other two without a login needs them to be public.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          others=()
+          for name in claude-swarm-bridge agy-swarm-bridge pi-swarm-bridge; do
+            git clone -q --depth 1 "https://github.com/rb1whitney/$name" "$RUNNER_TEMP/$name"
+            others+=(--same-as "$RUNNER_TEMP/$name")
+          done
+          python3 -B core/verify.py "${others[@]}"

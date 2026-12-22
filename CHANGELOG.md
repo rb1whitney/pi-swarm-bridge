@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-22
+
+First public release.
+
+- Give one problem to Claude Code, pi and Antigravity together. They agree on a plan, you approve it, one builds it in a
+  separate worktree, your tests run, another reviews it, and you apply the diff or drop it.
+- The reviewer checks each requirement in your own words. A PASS with an unmet requirement counts as CHANGES.
+- `demo` runs the whole flow on a throwaway project.
+- `capabilities` lists the models each installed agent offers, and `team` sets who leads, builds and reviews.
+- `doctor` checks the setup; `--live` gives each agent of your team one tiny turn.
+- `watch`, a live terminal view with a key for each action, and `dashboard`, the same in a browser on this machine only.
+- A view in pi with the plan, the discussion and the diff, a `swarm_read` tool for the model, and `/board <topic> say` and
+  `reply` to write on a plain board topic as you.
+- The shared core in `core/`, identical in claude-swarm-bridge, agy-swarm-bridge and pi-swarm-bridge.
