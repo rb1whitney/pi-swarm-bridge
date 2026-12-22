@@ -186,8 +186,10 @@ def model_lines(kind, models, most=4):
     return out[:4] + ([f"and {len(out) - 4} more providers"] if len(out) > 4 else [])
 
 
-def who_is_here(host, models):
-    """(lines, teams): the agents and models there are, and a few teams to start from. The user decides."""
+def who_is_here(host, models, demo=False):
+    """(lines, teams): the agents and models there are, and a few teams to start from. The user decides.
+
+    A demo is there to show a team, so it does not offer to go without one."""
     have = installed()
     if not have:
         return [], []
@@ -203,7 +205,8 @@ def who_is_here(host, models):
     if any("|" in line for line in lines):
         lines.append("  (low|high) means pick one, as in name-high.")
     only = "sonnet plans and builds, opus reviews" if me == "claude" else "one login"
-    options = [("none", "no swarm, for a small, clear fix"), (everywhere(me), f"only {me}: {only}")]
+    options = [] if demo else [("none", "no swarm, for a small, clear fix")]
+    options.append((everywhere(me), f"only {me}: {only}"))
     # Someone with models of their own before pi, which often runs the same ones, and before one that costs extra.
     others = sorted((k for k in have if k != me), key=lambda k: (k in paid, k == "pi"))
     if others:

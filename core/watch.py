@@ -23,7 +23,7 @@ TAB_NAMES = {"overview": "Overview", "talk": "Discussion", "diff": "Diff"}
 FINISHED = ("applied", "discarded")
 # How each action reaches swarm.py. Words go over stdin, never on a command line.
 ARGS = {
-    "demo": ["demo", "--background"], "solve": ["solve", "--background", "-"],
+    "demo": ["demo", "--background", "--ask"], "solve": ["solve", "--background", "--ask", "-"],
     "approve": ["approve", "--background", "{topic}"], "change": ["change", "{topic}", "--background", "-"],
     "say": ["say", "{topic}", "-"], "apply": ["apply", "{topic}"], "discard": ["discard", "{topic}"],
     "cancel": ["cancel", "{topic}"], "answer": ["answer", "{topic}", "--background", "-"],
@@ -45,8 +45,9 @@ def since(seconds):
 class Source:
     """The real thing: swarm.py in a child process, as every plugin uses it."""
 
-    def __init__(self, cwd):
+    def __init__(self, cwd, host=None):
         self.cwd = str(cwd)
+        self.host = ["--host", host] if host else []  # the agent this view is open beside leads what starts here
 
     def _run(self, args, stdin=""):
         r = subprocess.run([sys.executable, "-B", str(HERE / "swarm.py"), *args, "--cwd", self.cwd],
@@ -70,6 +71,8 @@ class Source:
 
     def act(self, id_, topic, text):
         args = [a.replace("{topic}", topic or "") for a in ARGS[id_]]
+        if id_ in ("demo", "solve"):
+            args[1:1] = self.host
         ok, out, err = self._run(args, text)
         return ok, (out.strip() or "Done.") if ok else err
 
@@ -321,13 +324,13 @@ def _quote(s):
     return s if re.fullmatch(r"[\w./:@%+=-]+", s) else "'" + s.replace("'", "'\\''") + "'"
 
 
-def run_curses(cwd):
+def run_curses(cwd, host=None):
     import curses  # only the terminal needs it; tests and Windows without curses do not
 
     def main(screen):
         curses.curs_set(0)
         screen.timeout(200)
-        view = View(Source(cwd))
+        view = View(Source(cwd, host))
         view.refresh()
         last = time.monotonic()
         while not view.done:

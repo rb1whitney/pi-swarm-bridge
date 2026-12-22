@@ -188,5 +188,17 @@ class WindowTest(unittest.TestCase):
         self.assertIsNone(watch.window_command(cmd, {}, lambda n: False))
 
 
+class SourceTest(unittest.TestCase):
+    def test_what_starts_in_the_view_is_led_by_the_agent_beside_it(self):
+        source, ran = watch.Source("/r", "agy"), []
+        source._run = lambda args, stdin="": ran.append(args) or (True, "", "")
+        source.act("demo", None, "")
+        source.act("solve", None, "x")
+        source.act("approve", "t1", "")
+        self.assertEqual(ran[0], ["demo", "--host", "agy", "--background", "--ask"])
+        self.assertEqual(ran[1], ["solve", "--host", "agy", "--background", "--ask", "-"])
+        self.assertNotIn("--host", ran[2])
+
+
 if __name__ == "__main__":
     unittest.main()
