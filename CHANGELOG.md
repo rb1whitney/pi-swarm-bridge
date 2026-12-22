@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The first solve asks who should work on it, from one agent to all of them, before any agent starts. It used to include
+  every agent that was installed. `stats` compares teams.
+- The others now try to break the lead's proposal and must show the input that does it, instead of giving an opinion.
 - The lead can ask you up to three questions before it plans, when only you can decide. `answer` sends your reply.
 - A blameless retro: when the review or you send work back, the team looks at how it worked and suggests one lesson. It
   reaches the agents only if you keep it with `learn`. `retro` lists what the team has learned.

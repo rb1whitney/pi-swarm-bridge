@@ -192,7 +192,7 @@ def describe(state):
     with contextlib.suppress(comm.CommError, OSError):
         info["brief"] = (comm._topic_dir(state["root"], state["topic"]) / BRIEF).read_text(encoding="utf-8").rstrip()
     if state["phase"] == "asking":
-        info["summary"] = flow.ask_text(state["questions"])
+        info["summary"] = flow.ask_text(state)
     if state["phase"] in ("done", "applied"):
         info["ready"] = state.get("review") == "PASS" and state.get("check_exit") == 0
         if state["phase"] == "done" and Path(state["worktree"]).is_dir():
@@ -231,6 +231,12 @@ def start(problem, top, root, args):
     if args.notify:
         comm._name(args.notify, "notify")
     team = env.choose_team(args.team, args.host)
+    # Asked once, by a run a person is sitting in front of. A script or a demo gets the agents that are there.
+    person = args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
+    options = env.team_options(args.host) if person and args.func is cmd_solve and not (args.team or env.saved_team()) \
+        else []
+    if len(options) < 2:
+        options = []
     backend = agents.backend("omnigent" if args.omnigent else "cli")
     backend.check(team)
     topic = args.topic or slug(problem)
@@ -244,7 +250,8 @@ def start(problem, top, root, args):
               file=sys.stderr)
     env.git(top, "worktree", "add", "-q", "-b", f"solve/{topic}", str(worktree), base)
     env.link_dependencies(top, worktree)
-    comm.lead(tdir, "claim", team[0]["name"])
+    if not options:
+        comm.lead(tdir, "claim", team[0]["name"])
     title = comm._printable(next(line for line in problem.splitlines() if line.strip()).strip(), 80)
     now = time.time()
     run = flow.Flow({
@@ -253,17 +260,50 @@ def start(problem, top, root, args):
         "notify": args.notify, "phase": "discussing", "step": "starting", "started": now, "updated": now,
         "sessions": {}, "objections": {}, "noise": [], "turns": [], "demo": args.func is cmd_demo,
     }, path, backend)
+    if options:
+        run.s.update(phase="asking", step="waiting for you", choosing=[t for t, _ in options],
+                     questions=[f"{t}: {why}. {so_far(t)}" for t, why in options])
     run.save()
     run.post("swarm", "brief", f"PROBLEM\n{problem}\n\nCHECK: {check or 'none'}")
     comm._atomic_write(comm._topic_dir(root, topic) / BRIEF, problem + "\n")
     if not args.background:
-        print(f"{title}\nTopic: {topic}\nTeam:  {env.describe(team)}\nCheck: {check or 'none'}\n", flush=True)
+        who = "" if options else f"Team:  {env.describe(team)}\n"
+        print(f"{title}\nTopic: {topic}\n{who}Check: {check or 'none'}\n", flush=True)
     return run
+
+
+def so_far(team):
+    runs_, good = record.by_team([s for s in runs(None, everywhere=True) if not s.get("demo")]).get(team, (0, 0))
+    return f"So far right on the first build {good} of {runs_}" if runs_ else "No finished runs yet"
+
+
+def take_team(run, text):
+    """The user's pick becomes the run's team and the saved one."""
+    options = run.s["choosing"]
+    text = text.strip().rstrip(".")
+    pick = options[int(text) - 1] if text.isdecimal() and 1 <= int(text) <= len(options) else text
+    if pick in env.KINDS:  # "claude" means only claude
+        pick = env.team_options(pick)[0][0] if pick in env.installed() else f"{pick},{pick}"
+    team = env.parse_team(pick)
+    run.backend.check(team)
+    env.save_team(pick)
+    comm.lead(comm._topic_dir(run.s["root"], run.topic), "claim", team[0]["name"])
+    run.save(team=team, choosing=None, questions=None, phase="discussing", step="starting")
 
 
 def go(run, args):
     """Do the next phase here, or leave it to a background process and return at once."""
     topic = run.topic
+    if run.s["phase"] == "asking":  # only a new run: who works on it is still open
+        if args.background:
+            print(f"topic={topic}")
+            return 0
+        print(f"{run.questions_text()}\n")
+        text = input("Your answer (empty to answer later): ") if sys.stdin.isatty() and sys.stdout.isatty() else ""
+        if not text.strip():
+            print(f"Answer: {run.hint('answer')} <number or team>")
+            return 0
+        take_team(run, text)
     if not args.background:
         return advance(topic, ask=sys.stdin.isatty() and sys.stdout.isatty())
     run.save()  # restarts the grace period in which the new process must take the lock
@@ -363,6 +403,10 @@ def cmd_answer(args):
         raise comm.CommError("Say what they should know. \"You decide\" is an answer too.")
     if run.s["phase"] != "asking":
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; nobody is waiting for an answer.")
+    if run.s.get("choosing"):
+        take_team(run, text)
+        run.save(notify=args.notify or run.s.get("notify"))
+        return go(load(run.topic), args)
     run.backend.check(run.team)
     run.post(flow.USER, "reply", text)
     run.save(phase="discussing", step="starting", notify=args.notify or run.s.get("notify"))
@@ -632,7 +676,9 @@ def cmd_team(args):
         env.choose_team(args.team)  # refuse to save what would not work
         env.save_team(args.team)
     team = env.choose_team(host=args.host)
-    print(f"Team: {env.describe(team)}{'' if env.saved_team() else '  (picked from what is installed)'}")
+    print(f"Team: {env.describe(team)}{'' if env.saved_team() else '  (not chosen yet; the next solve asks)'}")
+    if not env.saved_team():
+        print("\n".join(f"  {t}: {why}. {so_far(t)}" for t, why in env.team_options(args.host)))
     if env.same_model(team):
         print(f"Note: {env.same_model(team)}")
     return 0
@@ -849,7 +895,7 @@ def parser():
     p = add("board", cmd_board, "read what the agents wrote", "maybe")
     p.add_argument("--json", action="store_true")
     p = add("team", cmd_team, "show or set who leads, builds and reviews")
-    p.add_argument("team", nargs="?", help="for example claude:haiku,pi,agy; 'auto' goes back to picking for you")
+    p.add_argument("team", nargs="?", help="for example claude:haiku,pi,agy; 'auto' forgets it, so the next solve asks")
     p = add("capabilities", cmd_capabilities, "list the models each installed agent offers")
     p.add_argument("agent", nargs="?", choices=env.KINDS, help="only this one")
     p.add_argument("--json", action="store_true")

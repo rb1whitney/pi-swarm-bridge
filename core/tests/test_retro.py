@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from fakes import Sandbox, comm, retro
+from fakes import Sandbox, comm, env, retro
 
 
 def fake(**switches):
@@ -36,6 +36,55 @@ class AskFirstTest(Sandbox):
         self.assertEqual(flow.questions("The fix is small.\nQUESTIONS\n- none"), [])
         self.assertEqual(flow.questions("QUESTIONS\nnothing listed"), [])
         self.assertEqual(flow.questions("**QUESTIONS**\n\n1. a?\n2) b?\n- c?\n- d?"), ["a?", "b?", "c?"])
+
+
+class WhoTest(Sandbox):
+    def test_the_first_solve_asks_who_before_anybody_works(self):
+        code, out, _ = self.plan("--host", "claude", "--background")
+        self.assertEqual((code, out.strip(), self.state()["phase"]), (0, "topic=t1", "asking"))
+        self.assertFalse(self.log.exists())  # no agent was started
+        text = self.status()["summary"]
+        self.assertIn("1. claude:sonnet,claude:sonnet,claude:opus: claude only", text)
+        self.assertIn("No finished runs yet", text)
+        self.assertEqual(self.swarm("answer", "t1", "nobody")[0], 1)
+        self.assertEqual(self.state()["phase"], "asking")
+        self.assertEqual(self.swarm("answer", "t1", "1")[0], 0)
+        self.assertEqual(self.state()["phase"], "planned")
+        self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
+        self.assertEqual(env.saved_team(), "claude:sonnet,claude:sonnet,claude:opus")
+        self.swarm("solve", "again", "--topic", "t2", "--host", "claude")
+        self.assertEqual(self.state("t2")["phase"], "planned")  # asked only once
+
+    def test_a_name_or_an_own_team_is_an_answer(self):
+        self.plan("--host", "pi")
+        self.assertEqual(self.swarm("answer", "t1", "claude:opus,pi:acme/small-1")[0], 0)
+        self.assertEqual([m["kind"] for m in self.state()["team"]], ["claude", "pi"])
+        self.swarm("team", "auto")
+        self.swarm("solve", "x", "--topic", "t2", "--host", "pi")
+        self.swarm("answer", "t2", "agy")
+        self.assertEqual({m["kind"] for m in self.state("t2")["team"]}, {"agy"})
+
+    def test_a_script_a_demo_and_a_named_team_are_not_asked(self):
+        self.plan()
+        self.assertEqual(self.state()["phase"], "planned")
+        self.swarm("demo", "--topic", "d1", "--host", "claude")
+        self.assertEqual(self.state("d1")["phase"], "planned")
+        self.swarm("solve", "x", "--topic", "t2", "--host", "claude", "--team", "pi,pi")
+        self.assertEqual(self.state("t2")["phase"], "planned")
+
+    def test_the_question_can_be_dropped(self):
+        self.plan("--host", "claude")
+        self.assertEqual(self.swarm("discard", "t1")[0], 0)
+
+    def test_teams_are_compared_by_what_they_did(self):
+        for i, team in enumerate(("claude,claude", "claude,pi", "claude,pi")):
+            self.swarm("solve", "x", "--topic", f"r{i}", "--team", team, "--check", "true")
+            self.swarm("approve", f"r{i}")
+        self.swarm("change", "r2", "not like this")
+        out = self.swarm("stats")[1]
+        self.assertIn("claude:sonnet,pi: 1 of 2", out)
+        self.assertIn("claude:sonnet,claude:sonnet: 1 of 1", out)
+        self.assertIn("not a fair comparison", out)
 
 
 class RetroTest(Sandbox):

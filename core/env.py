@@ -119,6 +119,27 @@ def auto_team(host=None, have=None):
     return ",".join(order)
 
 
+def spec(team):
+    return ",".join(m["kind"] + (f":{m['model']}" if m["model"] else "") for m in team)
+
+
+def team_options(host=None):
+    """[(team, why)], smallest first. More agents is a choice with a price, not a default."""
+    have = installed()
+    if not have:
+        return []
+    me = host if host in have else have[0]
+    others = [k for k in have if k != me]
+    alone = "claude:sonnet,claude:sonnet,claude:opus" if me == "claude" else f"{me},{me},{me}"
+    found = [(alone, f"{me} only. One login; " + ("another Claude model reviews" if me == "claude" else
+                                                  "one model in every role, unless you name others"))]
+    found += [(f"{me},{me},{k}", f"{me} plans and builds, {k} reviews. A second opinion where it counts most")
+              for k in others]
+    if len(others) > 1:
+        found.append((",".join([me, *others]), "all of them, one role each. The most opinions, and the longest wait"))
+    return [(spec(parse_team(team)), why) for team, why in found]
+
+
 def choose_team(text=None, host=None):
     return parse_team(text or saved_team() or auto_team(host))
 

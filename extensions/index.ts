@@ -212,6 +212,8 @@ export function createExtension(core: Core = realCore) {
 						const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], ctx.cwd, parsed.problem);
 						if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
 						await refresh(ctx);
+						// With no team saved, the core first asks who should work on it.
+						if (r.ok && current()?.phase === "asking") return open(ctx);
 						return tell(r.ok ? [SAID.solve!, true] : [r.err, false]);
 					}
 					case "demo":

@@ -140,6 +140,12 @@ The page shows every run in this repository, with the same choices. It is served
 
 ## Workflow 7: answer before they plan
 
+The first solve asks who should work on it. Answer with a number, a name or a team:
+
+```text
+/swarm answer 1
+```
+
 If your request leaves something open that only you can decide, the lead asks up to three questions instead of a plan:
 
 ```text

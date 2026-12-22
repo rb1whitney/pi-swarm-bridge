@@ -56,8 +56,15 @@ def questions(answer):
     return [comm._printable(m.group(1), 500) for m in found if m][:3]
 
 
-def ask_text(found):
-    return text_only("\n".join(["Before they plan, the agents want to know:", *(f"- {q}" for q in found)]))
+def ask_text(state):
+    if state.get("choosing"):
+        lines = ["Who should work on this? Nobody has started yet.",
+                 *(f"{i}. {q}" for i, q in enumerate(state["questions"], 1)),
+                 "Answer with a number, or with your own lead,builder,reviewer such as claude:opus,claude:haiku. It is "
+                 "kept for next time; `team` changes it."]
+    else:
+        lines = ["Before they plan, the agents want to know:", *(f"- {q}" for q in state["questions"])]
+    return text_only("\n".join(lines))
 
 
 def checklist(review):
@@ -233,8 +240,10 @@ class Flow:
             return
         self.step(f"{' and '.join(m['name'] for m in others)} check the proposal")
         answers = self.ask_all(others, (
-            "Check the proposal against the code. First line: AGREE or OBJECT. Then, in under 150 words, only what "
-            "is wrong, missing or simpler, with file and line."))
+            "Check the proposal against the code by trying to break it: look for one concrete input, sequence of calls "
+            "or part of the request where it gives a result the user did not ask for. First line: OBJECT if you found "
+            "one, then the input, the wrong result, the right one, and the file and line. Otherwise AGREE, then the "
+            "hardest case you tried. Do not object to style or to things nobody asked for. Under 150 words."))
         if not answers:
             raise comm.CommError("No other agent answered, so there was no discussion. See the board.")
         objectors = [m for m in others if m["name"] in answers
@@ -243,7 +252,7 @@ class Flow:
         self.settle(objectors)
 
     def questions_text(self):
-        return ask_text(self.s["questions"])
+        return ask_text(self.s)
 
     def revise(self):
         self.before = set(changed_files(self.work, self.s["base"]))

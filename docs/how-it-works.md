@@ -34,7 +34,8 @@ flowchart TB
     You -->|"6. approve, change, apply"| Flow
 ```
 
-1. **Discuss.** The lead reads the code and proposes a fix. If something is open that only you can decide, it asks you first, once. The others answer AGREE or OBJECT with file and line. The lead
+1. **Discuss.** The lead reads the code and proposes a fix. If something is open that only you can decide, it asks you first, once. The others try to break it: they OBJECT with an input and its wrong
+   result, or AGREE and name the hardest case they tried. The lead
    writes the final plan, and anyone who objected says whether they still do. Everyone only reads in this phase.
 2. **You decide.** You see the plan, open objections, and the command that will test it. Nothing is built before you
    approve. You can also say what to change.
@@ -50,8 +51,20 @@ its prompt. No session has to stay alive. With `--omnigent`, turns go to session
 
 ## Who does what
 
-The agent you work in leads. With one kind of agent installed, it fills all three roles. With two, the lead also
-reviews. Set your own with `team`, for example `claude:haiku,pi,agy` (lead, builder, reviewer).
+You decide. Having three agents installed is no reason to use three. The first solve asks who should work on it, before
+any agent starts, and keeps your answer. The choices go from small to large:
+
+1. **One agent.** One login. For Claude, a second Claude model reviews.
+2. **One agent plus a reviewer from another.** A second opinion where it counts most.
+3. **All of them.** The most opinions, and the longest wait.
+
+Answer with a number, a name such as `claude`, or your own `lead,builder,reviewer`, for example
+`claude:opus,claude:haiku,pi`. `/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve
+started by a script, and `demo`, do not ask: they use the agents that are installed.
+
+Which team is best is a question for your own record, not for us. Start small, and add an agent when the record shows it
+helps. `/swarm stats` compares teams by how often the first build was right and you did not send it back. For a fair
+comparison, give two teams the same problem.
 
 Two agents can still be one model: pi and Antigravity also run Claude models. When the builder and the reviewer share
 one, `team`, `doctor` and the plan say so. It is a note, and nothing is blocked.

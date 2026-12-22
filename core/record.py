@@ -2,6 +2,8 @@
 
 import statistics
 
+import env
+
 FEW = 10  # finished runs below which numbers are a story, not a comparison
 JOBS = ("talk", "build", "review", "retro")
 
@@ -62,6 +64,28 @@ def reviews(states):
     return lines
 
 
+def by_team(states):
+    """{team: (finished runs, right on the first build)}. The only fair answer to who should be on it."""
+    found = {}
+    for state in states:
+        if state.get("rounds"):
+            first = state["rounds"][0]
+            runs, good = found.get(env.spec(state["team"]), (0, 0))
+            found[env.spec(state["team"])] = (runs + 1, good + (first["review"] == "PASS"
+                                                              and first["check_exit"] in (0, None)
+                                                              and "result" not in state.get("changes", [])))
+    return found
+
+
+def teams(states):
+    found = by_team(states)
+    if len(found) < 2:
+        return []
+    return ["Right on the first build, and not sent back by you, per team:",
+            *(f"  {name}: {good} of {runs}" for name, (runs, good) in sorted(found.items(), key=lambda kv: -kv[1][0])),
+            "Teams that got different problems are not a fair comparison; give two teams the same one to compare them."]
+
+
 def team(states):
     """How the agents work together: whether they ask, whether they argue, and whether lessons help."""
     lines = []
@@ -117,6 +141,6 @@ def report(found, demos=False):
     if finished < FEW:
         notes.insert(0, f"Only {count(finished, 'finished run')}: too few to rank the agents.")
     head = f"{count(len(states), 'run')}, {finished} built and reviewed"
-    parts = [[head], table(states), reviews(states), team(states),
+    parts = [[head], table(states), reviews(states), team(states), teams(states),
              yours(states), notes]
     return states, "\n\n".join("\n".join(p) for p in parts if p)
