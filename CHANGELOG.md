@@ -5,8 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-- The first solve asks who should work on it, from one agent to all of them, before any agent starts. It used to include
-  every agent that was installed. `stats` compares teams.
+- The first solve asks who should work on it, before any agent starts. It used to include every agent that was
+  installed. The first choice is one agent and no swarm, for small, clear bugs. `stats` compares teams.
 - The others now try to break the lead's proposal and must show the input that does it, instead of giving an opinion.
 - `bench/`: thirteen bugs with hidden tests, to compare teams with one agent alone, and what the first rounds showed.
 - The lead can ask you up to three questions before it plans, when only you can decide. `answer` sends your reply.

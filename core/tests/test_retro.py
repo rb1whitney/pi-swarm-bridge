@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fakes import Sandbox, comm, env, retro
@@ -44,16 +45,32 @@ class WhoTest(Sandbox):
         self.assertEqual((code, out.strip(), self.state()["phase"]), (0, "topic=t1", "asking"))
         self.assertFalse(self.log.exists())  # no agent was started
         text = self.status()["summary"]
-        self.assertIn("1. claude:sonnet,claude:sonnet,claude:opus: claude only", text)
+        self.assertIn("1. one agent, no swarm: best for a small bug", text)
+        self.assertIn("2. claude:sonnet,claude:sonnet,claude:opus: claude only", text)
         self.assertIn("No finished runs yet", text)
         self.assertEqual(self.swarm("answer", "t1", "nobody")[0], 1)
         self.assertEqual(self.state()["phase"], "asking")
-        self.assertEqual(self.swarm("answer", "t1", "1")[0], 0)
+        self.assertEqual(self.swarm("answer", "t1", "2")[0], 0)
         self.assertEqual(self.state()["phase"], "planned")
         self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
         self.assertEqual(env.saved_team(), "claude:sonnet,claude:sonnet,claude:opus")
         self.swarm("solve", "again", "--topic", "t2", "--host", "claude")
         self.assertEqual(self.state("t2")["phase"], "planned")  # asked only once
+
+    def test_one_agent_starts_nobody_and_gives_the_request_back(self):
+        for i, words in enumerate(("1", "No swarm.", "alone")):
+            topic = f"t{i}"
+            self.swarm("solve", "it is broken", "--topic", topic, "--host", "claude", "--background")
+            worktree = Path(self.state(topic)["worktree"])
+            self.assertTrue(worktree.is_dir())
+            code, out, _ = self.swarm("answer", topic, words, "--background")
+            self.assertEqual((code, out.splitlines()[0][:9], out.strip().splitlines()[-1]),
+                             (0, "No swarm:", "it is broken"))
+            self.assertNotIn("topic=", out)
+            self.assertEqual(self.state(topic)["phase"], "discarded")
+            self.assertFalse(worktree.exists())
+        self.assertFalse(self.log.exists())
+        self.assertIsNone(env.saved_team())  # so the next problem asks again
 
     def test_a_name_or_an_own_team_is_an_answer(self):
         self.plan("--host", "pi")

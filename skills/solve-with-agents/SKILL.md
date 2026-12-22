@@ -13,6 +13,7 @@ approves it, one agent builds it in a separate git worktree, another reviews it,
 - **Suggest it** when the user faces a bug or change that would profit from a second opinion, a plan before code, or an
   independent review. Tell them the command, for example `/swarm solve the login page logs people out`. Mention
   `/swarm demo` if they have not tried it.
+- **Do not suggest it** for a small bug with a clear request. One agent is as good there, and much cheaper.
 - **Read** solves with the `swarm_read` tool: `status` for every solve, `show` for a plan or result, `board` for the
   discussion, `diff` for the change, `capabilities` for the models each agent offers,
   `stats` for how each agent has done so far.

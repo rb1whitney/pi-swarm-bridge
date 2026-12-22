@@ -52,11 +52,13 @@ its prompt. No session has to stay alive. With `--omnigent`, turns go to session
 ## Who does what
 
 You decide. Having three agents installed is no reason to use three. The first solve asks who should work on it, before
-any agent starts, and keeps your answer. The choices go from small to large:
+any agent starts, and keeps the team you pick. The choices go from small to large:
 
-1. **One agent.** One login. For Claude, a second Claude model reviews.
-2. **One agent plus a reviewer from another.** A second opinion where it counts most.
-3. **All of them.** The most opinions, and the longest wait.
+1. **One agent, no swarm.** Best for a small bug with a clear request. Nobody is started, and your request goes back into the prompt, for you to send.
+   This is not saved, so the next solve asks again.
+2. **A team of one kind.** One login. For Claude, a second Claude model reviews.
+3. **One kind plus a reviewer from another.** A second opinion where it counts most.
+4. **All of them.** The most opinions, and the longest wait.
 
 Answer with a number, a name such as `claude`, or your own `lead,builder,reviewer`, for example
 `claude:opus,claude:haiku,pi`. `/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. A solve

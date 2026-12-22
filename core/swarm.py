@@ -235,8 +235,6 @@ def start(problem, top, root, args):
     person = args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
     options = env.team_options(args.host) if person and args.func is cmd_solve and not (args.team or env.saved_team()) \
         else []
-    if len(options) < 2:
-        options = []
     backend = agents.backend("omnigent" if args.omnigent else "cli")
     backend.check(team)
     topic = args.topic or slug(problem)
@@ -261,8 +259,9 @@ def start(problem, top, root, args):
         "sessions": {}, "objections": {}, "noise": [], "turns": [], "demo": args.func is cmd_demo,
     }, path, backend)
     if options:
-        run.s.update(phase="asking", step="waiting for you", choosing=[t for t, _ in options],
-                     questions=[f"{t}: {why}. {so_far(t)}" for t, why in options])
+        run.s.update(phase="asking", step="waiting for you", choosing=[env.ALONE, *(t for t, _ in options)],
+                     questions=[f"{env.ALONE}: {env.ALONE_WHY}.",
+                                *(f"{t}: {why}. {so_far(t)}" for t, why in options)])
     run.save()
     run.post("swarm", "brief", f"PROBLEM\n{problem}\n\nCHECK: {check or 'none'}")
     comm._atomic_write(comm._topic_dir(root, topic) / BRIEF, problem + "\n")
@@ -278,10 +277,17 @@ def so_far(team):
 
 
 def take_team(run, text):
-    """The user's pick becomes the run's team and the saved one."""
+    """The user's pick becomes the run's team and the saved one. False if they want no team for this problem."""
     options = run.s["choosing"]
     text = text.strip().rstrip(".")
     pick = options[int(text) - 1] if text.isdecimal() and 1 <= int(text) <= len(options) else text
+    if pick.lower() in (env.ALONE, "one agent", "no swarm", "alone"):
+        # Not saved: it is about this problem, and the next one may need a team.
+        problem = (comm._topic_dir(run.s["root"], run.topic) / BRIEF).read_text(encoding="utf-8").strip()
+        cleanup(run)
+        run.save(phase="discarded", step=env.ALONE, choosing=None, questions=None)
+        print(f"No swarm: nobody was started. Give your request to one agent:\n\n{problem}")
+        return False
     if pick in env.KINDS:  # "claude" means only claude
         pick = env.team_options(pick)[0][0] if pick in env.installed() else f"{pick},{pick}"
     team = env.parse_team(pick)
@@ -289,6 +295,7 @@ def take_team(run, text):
     env.save_team(pick)
     comm.lead(comm._topic_dir(run.s["root"], run.topic), "claim", team[0]["name"])
     run.save(team=team, choosing=None, questions=None, phase="discussing", step="starting")
+    return True
 
 
 def go(run, args):
@@ -303,7 +310,8 @@ def go(run, args):
         if not text.strip():
             print(f"Answer: {run.hint('answer')} <number or team>")
             return 0
-        take_team(run, text)
+        if not take_team(run, text):
+            return 0
     if not args.background:
         return advance(topic, ask=sys.stdin.isatty() and sys.stdout.isatty())
     run.save()  # restarts the grace period in which the new process must take the lock
@@ -404,7 +412,8 @@ def cmd_answer(args):
     if run.s["phase"] != "asking":
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; nobody is waiting for an answer.")
     if run.s.get("choosing"):
-        take_team(run, text)
+        if not take_team(run, text):
+            return 0
         run.save(notify=args.notify or run.s.get("notify"))
         return go(load(run.topic), args)
     run.backend.check(run.team)

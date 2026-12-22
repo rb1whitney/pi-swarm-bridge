@@ -140,10 +140,11 @@ The page shows every run in this repository, with the same choices. It is served
 
 ## Workflow 7: answer before they plan
 
-The first solve asks who should work on it. Answer with a number, a name or a team:
+The first solve asks who should work on it. `1` is one agent and no swarm, which is best for a small, clear bug. For a
+team, answer with its number, a name or your own list:
 
 ```text
-/swarm answer 1
+/swarm answer 2
 ```
 
 If your request leaves something open that only you can decide, the lead asks up to three questions instead of a plan:

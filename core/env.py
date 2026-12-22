@@ -123,6 +123,10 @@ def spec(team):
     return ",".join(m["kind"] + (f":{m['model']}" if m["model"] else "") for m in team)
 
 
+ALONE = "one agent, no swarm"
+ALONE_WHY = "best for a small bug with a clear request. Nobody is started and your request goes to one agent, as usual"
+
+
 def team_options(host=None):
     """[(team, why)], smallest first. More agents is a choice with a price, not a default."""
     have = installed()

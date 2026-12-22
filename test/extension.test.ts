@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createExtension } from "../extensions/index.ts";
-import { DONE, FAILED, load, PLANNED, RUN } from "./fake-pi.ts";
+import { DONE, FAILED, load, offered, PLANNED, RUN } from "./fake-pi.ts";
 
 test("solve sends the problem over stdin and its options as arguments", async () => {
 	const { seen, swarm, close } = load([RUN]);
@@ -187,6 +187,23 @@ test("the model cannot speak as the user or into a solve", async () => {
 	await assert.rejects(post.execute("1", { topic: "../x", to: ["all"], type: "reply", body: "x" }, undefined, undefined, ctx), /not a topic/);
 	await assert.rejects(post.execute("1", { topic: "chat", to: ["all"], type: "reply", body: "x", reply_to: "--root=/" }, undefined, undefined, ctx), /not a post id/);
 	assert.equal(seen.comms.length, 0);
+	close();
+});
+
+test("one agent instead of a swarm puts the request in the editor and does not send it", async () => {
+	const asking = { ...PLANNED, phase: "asking", label: "has questions for you", actions: offered({ phase: "asking" }, false) };
+	const said = (args: string[]) => (args[0] === "answer" ? { out: `No swarm: nobody was started.\n\n${RUN.brief}` } : undefined);
+	const { seen, swarm, close } = load([asking], said);
+	assert.match((await swarm("answer 1"))![0], /press Enter to give it to pi/);
+	assert.equal(seen.typed, RUN.brief);
+	seen.typed = "half a sentence";
+	assert.match((await swarm("answer 1"))![0], /nobody was started/);
+	assert.equal(seen.typed, "half a sentence");
+	seen.choice = "answer";
+	seen.input = "1";
+	seen.opened = 0;
+	await swarm("");
+	assert.equal(seen.opened, 1); // the screen does not come back over the editor
 	close();
 });
 

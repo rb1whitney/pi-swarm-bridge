@@ -48,6 +48,7 @@ const SAID: Record<string, string> = {
 	say: "They read it on their next turn.",
 	answer: "Passed on. The plan comes next.",
 };
+const NO_SWARM = "No swarm. Your request is in the editor; press Enter to give it to pi.";
 const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
 const POST_TYPES = ["reply", "proposal", "ack", "blocker", "done"] as const;
@@ -130,9 +131,16 @@ export function createExtension(core: Core = realCore) {
 		const act = async (id: string, text: string, ctx: ExtensionContext, topic = ""): Promise<[string, boolean]> => {
 			const args = ARGS[id]?.(topic).filter((a) => a !== "");
 			if (!args) return [`There is no ${id} here.`, false];
+			const brief = runs.find((r) => r.topic === topic)?.brief;
 			const r = await core(args, ctx.cwd, text || undefined);
 			if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
 			await refresh(ctx);
+			if (r.ok && r.out.startsWith("No swarm") && brief && ctx.hasUI && !ctx.ui.getEditorText().trim()) {
+				// Filled in, not sent: the user may want to add to it, or pick another model first.
+				ctx.ui.setEditorText(brief);
+				return [NO_SWARM, true];
+			}
+			if (r.ok && r.out.startsWith("No swarm")) return [r.out.trim(), true];
 			return r.ok ? [SAID[id] ?? (r.out.trim() || "Done."), true] : [r.err, false];
 		};
 
@@ -181,7 +189,7 @@ export function createExtension(core: Core = realCore) {
 			}
 			const [said, ok] = await act(choice.id, text, ctx, topic);
 			ctx.ui.notify(said, ok ? "info" : "error");
-			if (ok && !["discard", "apply"].includes(choice.id)) return open(ctx);
+			if (ok && !["discard", "apply"].includes(choice.id) && !said.startsWith("No swarm")) return open(ctx);
 		};
 
 		pi.registerCommand("swarm", {
