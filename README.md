@@ -23,6 +23,8 @@ You need pi 1.10 or newer, Python 3.11 or newer, git, and at least one more agen
 [Claude Code](https://claude.com/claude-code) (`claude`) or [Antigravity](https://antigravity.google) (`agy`). With pi
 alone it still works; pi then plays every role.
 
+It is tested on Linux with every change. macOS likely works too: it ran on a MacBook, and the tests run there weekly.
+
 ## First run in 60 seconds
 
 ```text
