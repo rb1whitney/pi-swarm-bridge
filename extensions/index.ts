@@ -9,7 +9,7 @@ const IDLE_TICKS = 8; // with nobody working, look only every eighth time
 const COMMANDS: Record<string, string> = {
 	solve: "agents discuss a problem and bring you a plan",
 	demo: "see it work on a throwaway project",
-	approve: "build the plan",
+	approve: "build the plan; [--parallel] for approved SPLIT workstreams",
 	change: "change the plan or the result",
 	say: "tell working agents something",
 	answer: "say who should work on it, or answer what the agents asked",
@@ -20,7 +20,7 @@ const COMMANDS: Record<string, string> = {
 	discard: "drop the run",
 	cancel: "stop working agents",
 	status: "every solve in this repository",
-	team: "who leads, builds and reviews",
+	team: "[spec|preset|save|use|list|delete|auto|window on|off] manage teams, presets and watch window",
 	capabilities: "the models each agent offers",
 	stats: "how each agent has done so far",
 	doctor: "check the setup",
@@ -28,10 +28,10 @@ const COMMANDS: Record<string, string> = {
 	help: "this list",
 };
 // How each of the core's actions is run. Text goes over stdin, so nothing in it can act as an option.
-const ARGS: Record<string, (topic: string) => string[]> = {
+const ARGS: Record<string, (topic: string, flags: string[]) => string[]> = {
 	demo: () => ["demo", "--background", "--host", "pi"],
 	solve: () => ["solve", "--background", "--host", "pi", "-"],
-	approve: (t) => ["approve", "--background", "--host", "pi", t],
+	approve: (t, flags) => ["approve", "--background", "--host", "pi", ...flags, t],
 	change: (t) => ["change", t, "--background", "--host", "pi", "-"],
 	say: (t) => ["say", t, "-"],
 	apply: (t) => ["apply", t],
@@ -48,6 +48,7 @@ const SAID: Record<string, string> = {
 	say: "They read it on their next turn.",
 	answer: "Passed on. The plan comes next.",
 };
+const SOLVE_USAGE = "What would you like to solve? Example: /swarm solve the login page logs people out (single agent is the default unless a swarm is needed).";
 const NO_SWARM = "No swarm. Your request is in the editor; press Enter to give it to pi.";
 const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
@@ -128,8 +129,8 @@ export function createExtension(core: Core = realCore) {
 		};
 
 		/** Runs one of the core's actions and returns what to tell the user. */
-		const act = async (id: string, text: string, ctx: ExtensionContext, topic = ""): Promise<[string, boolean]> => {
-			const args = ARGS[id]?.(topic).filter((a) => a !== "");
+		const act = async (id: string, text: string, ctx: ExtensionContext, topic = "", flags: string[] = []): Promise<[string, boolean]> => {
+			const args = ARGS[id]?.(topic, flags).filter((a) => a !== "");
 			if (!args) return [`There is no ${id} here.`, false];
 			const brief = runs.find((r) => r.topic === topic)?.brief;
 			const r = await core(args, ctx.cwd, text || undefined);
@@ -145,14 +146,14 @@ export function createExtension(core: Core = realCore) {
 		};
 
 		/** A slash command names an action; it runs only if the run offers it now, as the screen would. */
-		const command = async (id: string, text: string, ctx: ExtensionContext, named: string): Promise<[string, boolean]> => {
+		const command = async (id: string, text: string, ctx: ExtensionContext, named: string, flags: string[] = []): Promise<[string, boolean]> => {
 			const run = named ? runs.find((r) => r.topic === named) : current();
 			if (named && !run) return [`There is no solve named '${named}'. See /swarm status.`, false];
 			const offered = run ? run.actions.find((a) => a.id === id) : starters.find((a) => a.id === id);
 			if (!offered) return [run ? `'${run.topic}' is ${run.label}; ${id} is not possible now.` : "Nothing here yet. Try /swarm demo.", false];
 			if (!offered.enabled) return [`Not now: ${offered.reason}.`, false];
 			if (offered.input && !text) return [`${offered.input} Add it after the command.`, false];
-			return act(id, text, ctx, run?.topic);
+			return act(id, text, ctx, run?.topic, flags);
 		};
 
 		/** `/swarm change <name> <what>`: the run, when the first word is the name of one. Then the words without it. */
@@ -222,7 +223,7 @@ export function createExtension(core: Core = realCore) {
 						return open(ctx);
 					case "solve": {
 						const parsed = parseSolve(rest);
-						if (!parsed) return ctx.ui.notify("Say what to solve: /swarm solve the login page logs people out", "warning");
+						if (!parsed) return ctx.ui.notify(SOLVE_USAGE, "info");
 						const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], ctx.cwd, parsed.problem);
 						if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
 						await refresh(ctx);
@@ -235,7 +236,12 @@ export function createExtension(core: Core = realCore) {
 						if (ok && current()?.phase === "asking") return open(ctx);
 						return tell([said, ok]);
 					}
-					case "approve": case "apply": case "cancel": case "discard": case "learn":
+					case "approve": {
+						const tokens = rest.split(/\s+/).filter(Boolean);
+						const named = tokens.filter((t) => t !== "--parallel").join(" ");
+						return tell(await command(sub, "", ctx, named, tokens.includes("--parallel") ? ["--parallel"] : []));
+					}
+					case "apply": case "cancel": case "discard": case "learn":
 						return tell(await command(sub, "", ctx, rest));
 					case "change": case "say": case "answer":
 						return tell(await command(sub, words(rest), ctx, about(rest)));
@@ -249,7 +255,7 @@ export function createExtension(core: Core = realCore) {
 					case "status":
 						return print(["status", "--host", "pi"]);
 					case "team":
-						return print(["team", "--host", "pi", ...(rest ? [rest] : [])]);
+						return print(["team", "--host", "pi", ...rest.split(/\s+/).filter(Boolean)]);
 					case "capabilities":
 						return print(["capabilities", ...(rest ? [rest] : [])]);
 					case "retro":

@@ -151,7 +151,7 @@ def actions(state, running):
         note = env.same_model(state.get("team") or [])
         return [action("approve", "Build it", "b", primary=True, note=note), change, discard]
     if phase == "done":
-        ready = state.get("review") == "PASS" and state.get("check_exit") == 0
+        ready = state.get("review") == "PASS" and state.get("check_exit") == 0 and not state.get("outside_scope")
         note = None if ready else "the tests or the review did not pass; look at the diff first"
         return [action("apply", "Apply to my files", "a", primary=ready, note=note),
                 action("diff", "See the diff", "d"), change, *learn, discard]
@@ -206,7 +206,11 @@ def describe(state):
     if state["phase"] == "asking":
         info["summary"] = flow.ask_text(state)
     if state["phase"] in ("done", "applied"):
-        info["ready"] = state.get("review") == "PASS" and state.get("check_exit") == 0
+        info["ready"] = (
+            state.get("review") == "PASS"
+            and state.get("check_exit") == 0
+            and not state.get("outside_scope")
+        )
         if state["phase"] == "done" and Path(state["worktree"]).is_dir():
             info["summary"] = load(state["topic"]).summary()
     return info
@@ -224,7 +228,7 @@ def slug(problem):
 def cmd_solve(args):
     problem = sys.stdin.read() if args.problem == ["-"] else " ".join(args.problem)
     if not problem.strip():
-        raise comm.CommError('Say what to solve, for example: solve "the login page logs people out"')
+        raise comm.CommError('What would you like to solve? Example: solve "the login page logs people out"')
     where = Path(args.cwd).expanduser()
     if not where.is_dir():
         raise comm.CommError(f"Directory does not exist: {where}")
@@ -235,6 +239,27 @@ def cmd_solve(args):
     return go(run, args)
 
 
+def _create_worktree(top, worktree, topic, base):
+    if Path(worktree).exists():
+        raise comm.CommError(f"Worktree path '{worktree}' already exists; choose another --topic.")
+    env.git(top, "worktree", "add", "-q", "-b", f"solve/{topic}", str(worktree), base)
+    try:
+        env.link_dependencies(top, worktree)
+    except BaseException:
+        with contextlib.suppress(comm.CommError, OSError):
+            if Path(worktree).is_dir():
+                env.git(top, "worktree", "remove", "--force", str(worktree))
+            env.git(top, "branch", "-q", "-D", f"solve/{topic}")
+        raise
+
+
+def ensure_worktree(run):
+    if run.s.get("worktree_made", True) and Path(run.s["worktree"]).is_dir():
+        return
+    _create_worktree(Path(run.s["repo"]), Path(run.s["worktree"]), run.topic, run.s["base"])
+    run.save(worktree_made=True)
+
+
 def start(problem, top, root, args):
     try:
         base = env.git(top, "rev-parse", "HEAD").strip()
@@ -242,15 +267,16 @@ def start(problem, top, root, args):
         raise comm.CommError(f"{top} has no commit yet. Make one first, so there is something to build on.") from None
     if args.notify:
         comm._name(args.notify, "notify")
-    # Asked once, by a run a person is sitting in front of. A script gets the agents that are there.
+    # Asked for every interactive run unless --team is passed explicitly. A script gets the saved or auto team.
     demo = args.func is cmd_demo
     person = args.ask or args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
-    # A demo asks even with a saved team: that one may have been picked in another agent, which would then lead here.
-    asks = person and not args.team and (demo or not env.saved_team())
-    ask, teams = look_around(args.host, demo) if asks else ([], [])
+    saved = None if demo else env.saved_team()
+    asks = person and not args.team
+    ask, teams = look_around(args.host, demo, saved=saved) if asks else ([], [])
     team = env.parse_team(env.auto_team(args.host)) if asks else env.choose_team(args.team, args.host)
     backend = agents.backend("omnigent" if args.omnigent else "cli")
-    backend.check(team)
+    if not asks:
+        backend.check(team)
     topic = args.topic or slug(problem)
     path, tdir = _path(topic), comm._topic_dir(root, topic)
     worktree = top.parent / f"{top.name}-{topic}"
@@ -260,14 +286,16 @@ def start(problem, top, root, args):
     if flow.changed_files(top, "HEAD"):
         print("Note: your uncommitted changes are not part of this; agents start from your last commit.",
               file=sys.stderr)
-    env.git(top, "worktree", "add", "-q", "-b", f"solve/{topic}", str(worktree), base)
-    env.link_dependencies(top, worktree)
+    worktree_made = False
     if not ask:
+        _create_worktree(top, worktree, topic, base)
+        worktree_made = True
         comm.lead(tdir, "claim", team[0]["name"])
     title = comm._printable(next(line for line in problem.splitlines() if line.strip()).strip(), 80)
     now = time.time()
     run = flow.Flow({
         "topic": topic, "title": title, "root": str(root), "repo": str(top), "worktree": str(worktree), "base": base,
+        "worktree_made": worktree_made,
         "team": team, "backend": "omnigent" if args.omnigent else "cli", "check": check, "host": args.host,
         "notify": args.notify, "phase": "discussing", "step": "starting", "started": now, "updated": now,
         "problem": problem.rstrip(), "sessions": {}, "objections": {}, "noise": [], "turns": [],
@@ -284,22 +312,25 @@ def start(problem, top, root, args):
     return run
 
 
-def look_around(host, demo=False):
+def look_around(host, demo=False, saved=None):
     """What the user can choose from. A slow agent is shown without its list, so the question never waits long."""
     kinds = env.installed()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(kinds))) as pool:
         found = pool.map(lambda k: agents.capabilities(k, 10)["models"], kinds)
-        return env.who_is_here(host, dict(zip(kinds, found, strict=True)), demo)
+        return env.who_is_here(host, dict(zip(kinds, found, strict=True)), demo, saved=saved)
 
 
 def read_team(text, teams):
-    """What a person typed, as one of the offered teams, a team of their own, or "none"."""
+    """What a person typed, as one of the offered teams, a saved preset, a team of their own, or 'none'."""
     said = " ".join(text.split()).strip(" .!\"'`")
     pick = re.sub(r"^(use |option |number |#)+(?=\d+$)", "", said.lower())
     if pick.isdecimal() and 1 <= int(pick) <= len(teams):
         return teams[int(pick) - 1]
     if pick in env.NOBODY:
         return "none"
+    presets = env.saved_presets()
+    if pick in presets:
+        return presets[pick]
     pick = re.sub(r"^(only|just|use) | (only|alone|for everything)$", "", said, flags=re.I)
     pick = re.sub(r"\s*(?:,|\+|&|\band\b|\bthen\b)\s*", ",", pick, flags=re.I)
     if "," not in pick:
@@ -314,8 +345,8 @@ def read_team(text, teams):
         hint = f' "{word}" is a model: write claude:{word}.' if word and f":{word}" not in said.lower() else ""
         raise comm.CommError(
             f"Did not understand \"{comm._printable(said, 60)}\". Nobody has started. "
-            f"Answer 1 to {len(teams)}, {'none, ' if 'none' in teams else ''}or a team as lead,builder,reviewer, "
-            f"such as {env.TEAM_EXAMPLE}.{hint} Agents: {', '.join(env.installed())}."
+            f"Answer 1 to {len(teams)}, {'none, ' if 'none' in teams else ''}a preset name, or a team as "
+            f"lead,builder,reviewer, such as {env.TEAM_EXAMPLE}.{hint} Agents: {', '.join(env.installed())}."
         ) from None
 
 
@@ -333,7 +364,6 @@ def take_team(run, text):
     if pick == "none" and run.s.get("demo"):
         raise comm.CommError(f"The demo is there to show a team, so it needs one. Drop it with: {run.hint('discard')}")
     if pick == "none":
-        # Not saved: it is about this problem, and the next one may need a team.
         problem = run.brief()
         cleanup(run)
         run.save(phase="discarded", step="no swarm", choosing=None, questions=None)
@@ -342,11 +372,10 @@ def take_team(run, text):
     team = env.parse_team(pick)
     run.backend.check(team)
     refuse_unknown_models(team)
+    ensure_worktree(run)
     comm.lead(comm._topic_dir(run.s["root"], run.topic), "claim", team[0]["name"])
-    # Kept for next time only once it has worked, or a typing mistake would stop the next solve as well.
-    # Not from a demo: a team picked to try things out should not decide who does the first real work.
-    run.save(team=team, choosing=None, questions=None, phase="discussing", step="starting",
-             keep_team=None if run.s.get("demo") else pick)
+    # Save teams only when the user explicitly runs `team`; never silently lock a one-off pick.
+    run.save(team=team, choosing=None, questions=None, phase="discussing", step="starting")
     return True
 
 
@@ -410,9 +439,6 @@ def advance(topic, ask=False):
         try:
             if run.s["phase"] in ("discussing", "revising"):
                 run.discuss() if run.s["phase"] == "discussing" else run.revise()
-                if run.s.get("keep_team"):
-                    env.save_team(run.s["keep_team"])
-                    run.save(keep_team=None)
                 if run.s["phase"] == "asking":
                     print(f"\n{run.questions_text()}\n")
                     text = input("Your answer (empty to answer later): ").strip() if ask else ""
@@ -453,9 +479,14 @@ def cmd_approve(args):
     # An interrupted or failed build can be approved again; it continues from the files in the worktree.
     if not run.s.get("plan_id") or run.s["phase"] not in ("planned", "building", "failed", "cancelled"):
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; there is no plan waiting for approval.")
+    parallel = bool(getattr(args, "parallel", False))
+    if parallel and not run.s.get("split"):
+        raise comm.CommError(f"'{run.topic}' has no parallel split in its plan; approve without --parallel.")
     run.backend.check(run.team)
-    run.save(phase="building", step="starting", error=None, notify=args.notify or run.s.get("notify"))
-    run.post("swarm", "reply", f"The user approved plan {run.s['plan_id']}.")
+    run.save(phase="building", step="starting", error=None, parallel=parallel,
+             notify=args.notify or run.s.get("notify"))
+    mode = " (parallel split)" if parallel else ""
+    run.post("swarm", "reply", f"The user approved plan {run.s['plan_id']}{mode}.")
     return go(run, args)
 
 
@@ -522,9 +553,9 @@ def cmd_change(args):
     if is_running(run.s):
         raise comm.CommError(f"'{run.topic}' is working. Use `say` to add a remark; it is read on the next turn.")
     if run.s["phase"] == "planned":
-        update = {"phase": "revising"}
+        update = {"phase": "revising", "split": [], "parallel": False}
     elif run.s["phase"] == "done":
-        update = {"phase": "building", "request": True}
+        update = {"phase": "building", "request": True, "parallel": False}
     else:
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; only a plan or a result can be changed.")
     run.backend.check(run.team)
@@ -617,6 +648,8 @@ def by_file(diff):
 
 def cleanup(run):
     """Remove the worktree and branch this tool made. The patch, the plan and the board stay."""
+    if not run.s.get("worktree_made", True):
+        return
     if Path(run.s["worktree"]).is_dir():
         env.git(run.s["repo"], "worktree", "remove", "--force", run.s["worktree"])
     with contextlib.suppress(comm.CommError):
@@ -743,18 +776,72 @@ def cmd_board(args):
     return 0
 
 
+def _print_presets():
+    presets = env.saved_presets()
+    if presets:
+        print("Saved presets:")
+        for name, spec_text in sorted(presets.items()):
+            print(f"  {name:<16} {spec_text}")
+
+
 def cmd_team(args):
-    if args.team == "auto":
-        env.save_team(None)
-    elif args.team:
-        refuse_unknown_models(env.choose_team(args.team))  # do not save what would not work
-        env.save_team(args.team)
+    parts = [p for p in (args.team or []) if p]
+    if parts:
+        sub = parts[0].lower()
+        if sub in ("auto", "clear"):
+            env.save_team(None)
+        elif sub == "list":
+            saved = env.saved_team()
+            print(f"Regular team: {env.describe(env.parse_team(saved))}" if saved else "Regular team: none")
+            _print_presets()
+            print(f"Auto-open watch window: {'on' if env.watch_window_enabled() else 'off'}")
+            return 0
+        elif sub == "save":
+            if len(parts) < 3:
+                raise comm.CommError("Usage: team save <name> <lead,builder[,reviewer]>")
+            name, spec_text = parts[1], " ".join(parts[2:])
+            refuse_unknown_models(env.parse_team(spec_text))
+            key = env.save_preset(name, spec_text)
+            print(f"Saved preset '{key}': {env.describe(env.parse_team(spec_text))}")
+            return 0
+        elif sub == "use":
+            if len(parts) != 2:
+                raise comm.CommError("Usage: team use <preset>")
+            presets = env.saved_presets()
+            key = parts[1].lower()
+            if key not in presets:
+                raise comm.CommError(f"No saved preset named '{comm._printable(parts[1])}'.")
+            refuse_unknown_models(env.parse_team(presets[key]))
+            env.save_team(presets[key])
+        elif sub in ("delete", "remove"):
+            if len(parts) != 2:
+                raise comm.CommError("Usage: team delete <preset>")
+            key = env.delete_preset(parts[1])
+            print(f"Deleted preset '{key}'.")
+            return 0
+        elif sub == "window":
+            if len(parts) != 2 or parts[1].lower() not in ("on", "off"):
+                raise comm.CommError("Usage: team window on|off")
+            enabled = parts[1].lower() == "on"
+            env.set_watch_window(enabled)
+            print(f"Auto-open watch window: {'on' if enabled else 'off'}")
+            return 0
+        else:
+            spec_text = env.resolve_team_spec(" ".join(parts))
+            refuse_unknown_models(env.choose_team(spec_text))  # do not save what would not work
+            env.save_team(spec_text)
     if not env.saved_team():
-        print("\n".join(["Team: not chosen yet; the next solve asks.", *look_around(args.host)[0],
-                         "To choose now, use `team` with a team instead of a number."]))
+        print("\n".join(["Team: not saved; every solve offers single-agent and team choices.",
+                         *look_around(args.host)[0],
+                         "To save a regular team: `team <lead,builder,reviewer>` or `team save <name> <spec>`."]))
+        _print_presets()
         return 0
     team = env.choose_team(host=args.host)
-    print(f"Team: {env.describe(team)}\nUsed in all your repositories. `team auto` forgets it, so the next solve asks.")
+    print(
+        f"Team: {env.describe(team)}\n"
+        "Saved as regular team. `team auto` forgets it; `team save <name> <spec>` saves presets."
+    )
+    _print_presets()
     if env.same_model(team):
         print(f"Note: {env.same_model(team)}")
     return 0
@@ -848,6 +935,9 @@ def cmd_watch(args):
 
     cwd = str(Path(args.cwd).resolve())
     if args.window:
+        if args.if_enabled and not env.watch_window_enabled():
+            print("Live view not auto-opened (watch_window is off). Run watch to open it, or status to check progress.")
+            return 0
         cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "watch", "--cwd", cwd,
                *(["--host", args.host] if args.host else [])]
         launch = watch.window_command(cmd)
@@ -950,7 +1040,8 @@ def parser():
     p.add_argument("--check", help="command that must pass (default: the project's own tests)")
     p.add_argument("--no-check", action="store_true", help="do not run any test command")
     starts(add("demo", cmd_demo, "see a whole run on a throwaway project"))
-    runs_agents(add("approve", cmd_approve, "build the plan", "maybe"))
+    p = runs_agents(add("approve", cmd_approve, "build the plan", "maybe"))
+    p.add_argument("--parallel", action="store_true", help="build approved SPLIT workstreams in parallel")
     p = runs_agents(add("change", cmd_change, "say what to change in a plan or a result", "one"))
     p.add_argument("text", nargs="*", help="'-' reads it from stdin")
     p = runs_agents(add("answer", cmd_answer, "say who should work on it, or answer what the agents asked", "one"))
@@ -973,8 +1064,12 @@ def parser():
     p.add_argument("--timeout", type=float, default=0, help="seconds (default: no limit); exits 2 when it runs out")
     p = add("board", cmd_board, "read what the agents wrote", "maybe")
     p.add_argument("--json", action="store_true")
-    p = add("team", cmd_team, "show or set who leads, builds and reviews")
-    p.add_argument("team", nargs="?", help="for example claude:haiku,pi,agy; 'auto' forgets it, so the next solve asks")
+    p = add("team", cmd_team, "show or set who leads, builds and reviews, or manage saved presets")
+    p.add_argument(
+        "team",
+        nargs="*",
+        help="spec, preset, or: list | save <name> <spec> | use <name> | delete <name> | auto | window on|off",
+    )
     p = add("capabilities", cmd_capabilities, "list the models each installed agent offers")
     p.add_argument("agent", nargs="?", choices=env.KINDS, help="only this one")
     p.add_argument("--json", action="store_true")
@@ -989,6 +1084,11 @@ def parser():
     p.add_argument("--json", action="store_true")
     p = add("watch", cmd_watch, "a live view in the terminal, with a key for each thing you can do now")
     p.add_argument("--window", action="store_true", help="open it in a new terminal window or tmux split, and return")
+    p.add_argument(
+        "--if-enabled",
+        action="store_true",
+        help="only open a window when watch_window is enabled in config",
+    )
     p = add("dashboard", cmd_dashboard, "a web page with every solve and board topic here, for this machine only")
     p.add_argument("--port", type=int, default=7420, help="first port to try (default: 7420)")
     p.add_argument("--open", action="store_true", help="open it in the browser")

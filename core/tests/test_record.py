@@ -59,9 +59,9 @@ class RecordTest(Sandbox):
         self.assertIn("too few", out)
 
     def test_failures_and_rejections_count(self):
-        with mock.patch.dict(os.environ, {"FAKE_DIE": "agy"}):
+        with mock.patch.dict(os.environ, {"FAKE_DIE": "codex"}):
             self.plan("--check", "true")
-        self.assertIn("failed", [t["outcome"] for t in self.state()["turns"] if t["kind"] == "agy"])
+        self.assertIn("failed", [t["outcome"] for t in self.state()["turns"] if t["kind"] == "codex"])
         with mock.patch.dict(os.environ, {"FAKE_REVIEW": "CHANGES"}):
             self.swarm("approve", "t1")
         self.assertIn("Reviews: 3, 3 sent back, 3 of those with passing tests", self.stats())

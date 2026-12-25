@@ -67,25 +67,99 @@ def config_path():
     return Path(os.environ.get("SWARM_CONFIG", CONFIG)).expanduser()
 
 
-def saved_team():
-    if os.environ.get("SWARM_TEAM"):
-        return os.environ["SWARM_TEAM"]
+def read_config():
     try:
         data = json.loads(config_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
+        return {}
     except (OSError, ValueError) as exc:
         raise comm.CommError(f"Cannot read {config_path()}: {exc}") from exc
-    team = data.get("team") if isinstance(data, dict) else None
-    return team if isinstance(team, str) and team.strip() else None
+    return data if isinstance(data, dict) else {}
+
+
+def write_config(data):
+    path = config_path()
+    if not data:
+        path.unlink(missing_ok=True)
+    else:
+        comm._atomic_write(path, json.dumps(data, indent=2) + "\n")
+
+
+def saved_team():
+    raw = os.environ.get("SWARM_TEAM") or read_config().get("team")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return resolve_team_spec(raw.strip())
 
 
 def save_team(text):
-    path = config_path()
+    data = read_config()
     if text is None:
-        path.unlink(missing_ok=True)
+        data.pop("team", None)
     else:
-        comm._atomic_write(path, json.dumps({"team": text}, indent=2) + "\n")
+        data["team"] = text
+    write_config(data)
+
+
+PRESET_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+RESERVED_PRESETS = frozenset({
+    *KINDS, "none", "no", "alone", "nobody", "auto",
+    "save", "use", "list", "delete", "remove", "clear", "window",
+})
+
+
+def saved_presets():
+    raw = read_config().get("presets")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
+
+
+def save_preset(name, text):
+    key = name.strip().lower()
+    if not PRESET_RE.match(key) or key in RESERVED_PRESETS:
+        raise comm.CommError(
+            f"Invalid preset name '{comm._printable(name)}'. Use letters/digits/hyphens, not a reserved word."
+        )
+    parse_team(text)
+    data = read_config()
+    presets = dict(saved_presets())
+    presets[key] = text
+    data["presets"] = presets
+    write_config(data)
+    return key
+
+
+def delete_preset(name):
+    key = name.strip().lower()
+    data = read_config()
+    presets = dict(saved_presets())
+    if key not in presets:
+        raise comm.CommError(f"No saved preset named '{comm._printable(name)}'.")
+    del presets[key]
+    if presets:
+        data["presets"] = presets
+    else:
+        data.pop("presets", None)
+    write_config(data)
+    return key
+
+
+def resolve_team_spec(text):
+    if not text:
+        return text
+    presets = saved_presets()
+    return presets.get(text.strip().lower(), text)
+
+
+def watch_window_enabled():
+    return bool(read_config().get("watch_window", False))
+
+
+def set_watch_window(enabled):
+    data = read_config()
+    data["watch_window"] = bool(enabled)
+    write_config(data)
 
 
 def installed():
@@ -110,12 +184,24 @@ def parse_team(text):
     return team
 
 
-def auto_team(host=None, have=None):
-    """The agent you are in leads and, if it must, reviews; somebody else builds. One agent a role, never more."""
+def default_lead(host=None, have=None):
+    """Antigravity leads by default when installed; otherwise fall back to the active host or first available agent."""
     have = installed() if have is None else have
     if not have:
         raise comm.CommError(f"None of {', '.join(KINDS)} is on PATH, so there is nobody to ask.")
-    order = [k for k in have if k == host] + [k for k in have if k != host]
+    if "agy" in have:
+        return "agy"
+    if host in have:
+        return host
+    return have[0]
+
+
+def auto_team(host=None, have=None):
+    """Antigravity leads by default (falling back if absent) and, if needed, reviews; another agent builds."""
+    have = installed() if have is None else have
+    me = default_lead(host, have)
+    others = [k for k in have if k != me and k != "pi"] + [k for k in have if k == "pi" and k != me]
+    order = [me, *others]
     if len(order) == 1:
         order *= 3  # separate sessions, so the reviewer still has not seen the builder's reasoning
     elif len(order) == 2:
@@ -186,14 +272,14 @@ def model_lines(kind, models, most=4):
     return out[:4] + ([f"and {len(out) - 4} more providers"] if len(out) > 4 else [])
 
 
-def who_is_here(host, models, demo=False):
+def who_is_here(host, models, demo=False, saved=None):
     """(lines, teams): the agents and models there are, and a few teams to start from. The user decides.
 
     A demo is there to show a team, so it does not offer to go without one."""
     have = installed()
     if not have:
         return [], []
-    me = host if host in have else have[0]
+    me = host if (demo and host in have) else default_lead(host, have)
     paid = {k for k in have if pays_per_use(k)}
     lines = ["You have these agents and models (the newest of each; `capabilities` lists all):"]
     for kind in have:
@@ -204,30 +290,47 @@ def who_is_here(host, models, demo=False):
                                    break_on_hyphens=False)
     if any("|" in line for line in lines):
         lines.append("  (low|high) means pick one, as in name-high.")
-    only = "sonnet plans and builds, opus reviews" if me == "claude" else "one login"
-    options = [] if demo else [("none", "no swarm, for a small, clear fix")]
-    options.append((everywhere(me), f"only {me}: {only}"))
-    # Someone with models of their own before pi, which often runs the same ones, and before one that costs extra.
-    others = sorted((k for k in have if k != me), key=lambda k: (k in paid, k == "pi"))
-    if others:
-        k = others[0]
-        names = [n if not e else f"{n}-{'medium' if 'medium' in e else e[0]}" for n, e in newest(models.get(k) or [])]
-        differs = [n for n in names if me != "claude" or not (model_name({"model": n}) or "").startswith("Claude")]
-        other = f"{k}:{(differs or names)[0]}" if names else k
-        mine = spec(parse_team(f"{me},{me}")).split(",")[0]  # with its default model, if there is one
-        options += [(f"{mine},{other}", f"another model writes it: {me} plans and reviews, {k} builds"),
-                    (f"{mine},{mine},{other}", f"another model checks it: {me} plans and builds, {k} reviews")]
+    options = [] if demo else [("none", "no swarm, for a small, clear fix (single agent)")]
+    if saved and not demo:
+        try:
+            saved_desc = describe(parse_team(saved))
+        except comm.CommError:
+            saved_desc = saved
+        options.append((saved, f"saved regular team ({saved_desc})"))
+    else:
+        only = "sonnet plans and builds, opus reviews" if me == "claude" else "one login"
+        options.append((everywhere(me), f"only {me}: {only}"))
+        # Prefer another model family before pi (and before pay-per-use agents).
+        others = sorted((k for k in have if k != me and k != "pi"), key=lambda k: k in paid)
+        if not others and "pi" in have and me != "pi":
+            others = ["pi"]
+        if others:
+            k = others[0]
+            names = [
+                n if not e else f"{n}-{'medium' if 'medium' in e else e[0]}"
+                for n, e in newest(models.get(k) or [])
+            ]
+            differs = [n for n in names if me != "claude" or not (model_name({"model": n}) or "").startswith("Claude")]
+            other = f"{k}:{(differs or names)[0]}" if names else k
+            mine = spec(parse_team(f"{me},{me}")).split(",")[0]  # with its default model, if there is one
+            options += [(f"{mine},{other}", f"another model writes it: {me} plans and reviews, {k} builds"),
+                        (f"{mine},{mine},{other}", f"another model checks it: {me} plans and builds, {k} reviews")]
+    seen = {t for t, _ in options}
+    for pname, pspec in sorted(saved_presets().items()):
+        if pspec not in seen:
+            options.append((pspec, f"preset '{pname}'"))
+            seen.add(pspec)
     lines += ["", "A team takes about 7 agent turns for a small fix; one agent takes 1.",
               "You see the plan before anything is built. Some ways to start:"]
     lines += [f"  {i}. {team}\n     {what}" for i, (team, what) in enumerate(options, 1)]
-    lines += ["Answer with a number, or write your own as lead,builder,reviewer. The lead plans;",
+    lines += ["Answer with a number, a preset name, or write your own as lead,builder,reviewer. The lead plans;",
               f"with two names it also reviews. Each is an agent or agent:model, "
               f"such as {TEAM_EXAMPLE if me == 'claude' else me}."]
     return lines, [team for team, _ in options]
 
 
 def choose_team(text=None, host=None):
-    return parse_team(text or saved_team() or auto_team(host))
+    return parse_team(resolve_team_spec(text) or saved_team() or auto_team(host))
 
 
 def describe(team):

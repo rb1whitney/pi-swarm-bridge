@@ -11,8 +11,35 @@ test("solve sends the problem over stdin and its options as arguments", async ()
 	const i = seen.calls.findIndex((c) => c[0] === "solve");
 	assert.deepEqual(seen.calls[i], ["solve", "--background", "--host", "pi", "--check", "npm run t", "--team", "pi,claude", "-"]);
 	assert.equal(seen.stdins[i], `it's "broken"; $(id)`);
-	assert.match((await swarm("solve"))![0], /Say what to solve/);
 	assert.match((await swarm("fix the login"))![0], /\/swarm solve fix the login/);
+	close();
+});
+
+test("an empty solve asks what to solve, without an error, and starts nothing", async () => {
+	const { swarm, ran, close } = load([RUN]);
+	const [text, kind] = (await swarm("solve"))!;
+	assert.match(text, /What would you like to solve.*single agent is the default/);
+	assert.equal(kind, "info");
+	assert.equal(ran("solve").length, 0);
+	close();
+});
+
+test("team subcommands reach the core as separate arguments", async () => {
+	const { swarm, ran, close } = load([]);
+	for (const typed of ["team", "team save regular agy,claude:sonnet,agy", "team use regular", "team list", "team delete regular", "team auto", "team  window \n on", "team window off"]) await swarm(typed);
+	assert.deepEqual(ran("team").map((c) => c.slice(3)), [
+		[], ["save", "regular", "agy,claude:sonnet,agy"], ["use", "regular"], ["list"], ["delete", "regular"], ["auto"], ["window", "on"], ["window", "off"],
+	]);
+	close();
+});
+
+test("approve forwards --parallel, before or after the topic, and only when typed", async () => {
+	const { seen, swarm, ran, close } = load([PLANNED]);
+	for (const typed of ["approve --parallel fix-login-1", "approve fix-login-1 --parallel", "approve --parallel", "approve"]) await swarm(typed);
+	const parallel = ["approve", "--background", "--host", "pi", "--parallel", "fix-login-1"];
+	assert.deepEqual(ran("approve"), [parallel, parallel, parallel, ["approve", "--background", "--host", "pi", "fix-login-1"]]);
+	// The flag is an argument; nothing is piped to the core.
+	assert.equal(seen.stdins[seen.calls.findIndex((c) => c[0] === "approve")], undefined);
 	close();
 });
 

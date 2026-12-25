@@ -44,10 +44,11 @@ class WhoTest(Sandbox):
         code, out, _ = self.plan("--host", "claude", "--background")
         self.assertEqual((code, out.strip(), self.state()["phase"]), (0, "topic=t1", "asking"))
         self.assertFalse(self.log.exists())  # no agent was started
+        self.assertFalse(Path(self.state()["worktree"]).exists())  # worktree is lazy
         text = self.status()["summary"]
         for line in ("  claude  haiku (small), sonnet (medium), opus (large)", "  pi      acme/: small-1",
-                     "  agy     big-2-high", "  codex   o-3", "  1. none", "  3. claude:sonnet,agy:big-2-high",
-                     "  4. claude:sonnet,claude:sonnet,agy:big-2-high"):
+                     "  agy     big-2-high", "  codex   o-3", "  1. none", "  3. agy,claude:sonnet",
+                     "  4. agy,agy,claude:sonnet"):
             self.assertIn(f"\n{line}\n", text)
         self.assertNotIn("billed", text)
         self.assertEqual(self.swarm("answer", "t1", "opus")[0], 1)
@@ -55,9 +56,10 @@ class WhoTest(Sandbox):
         self.assertEqual(self.swarm("answer", "t1", "claude")[0], 0)
         self.assertEqual(self.state()["phase"], "planned")
         self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
-        self.assertEqual(env.saved_team(), "claude:sonnet,claude:sonnet,claude:opus")
+        # One-off answers are never saved silently; explicit `team` saves a regular team.
+        self.assertIsNone(env.saved_team())
         self.swarm("solve", "again", "--topic", "t2", "--host", "claude")
-        self.assertEqual(self.state("t2")["phase"], "planned")  # asked only once
+        self.assertEqual(self.state("t2")["phase"], "asking")
 
     def test_one_plans_and_reviews_while_codex_builds(self):
         self.plan("--host", "claude")
@@ -85,7 +87,7 @@ class WhoTest(Sandbox):
             topic = f"t{i}"
             self.swarm("solve", "it is broken", "--topic", topic, "--host", "claude", "--background")
             worktree = Path(self.state(topic)["worktree"])
-            self.assertTrue(worktree.is_dir())
+            self.assertFalse(worktree.exists())  # lazy worktree: nothing created before team pick
             code, out, _ = self.swarm("answer", topic, words, "--background")
             self.assertEqual((code, out.splitlines()[0][:9], out.strip().splitlines()[-1]),
                              (0, "No swarm:", "it is broken"))
@@ -143,10 +145,11 @@ class WhoTest(Sandbox):
             teams = env.who_is_here(host, {})[1]
             self.assertIn(teams[0], env.NOBODY)
             for team in teams[1:]:
-                self.assertEqual(env.parse_team(team)[0]["kind"], host)
+                # agy is installed in the sandbox, so agy leads by default on all hosts.
+                self.assertEqual(env.parse_team(team)[0]["kind"], "agy")
         self.plan("--host", "claude")
         self.assertEqual(self.swarm("answer", "t1", "3")[0], 0)
-        self.assertEqual(env.saved_team(), "claude:sonnet,agy:big-2-high")
+        self.assertIsNone(env.saved_team())  # never silently saved
 
     def test_long_lists_shrink_to_the_newest_of_each_line(self):
         self.assertEqual(env.model_lines("codex", ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-5-sol", "gpt-6.2-sol"]),
@@ -162,7 +165,7 @@ class WhoTest(Sandbox):
         with mock.patch.dict(os.environ, {"FAKE_DIE": "agy"}):
             self.plan("--host", "claude")
             self.assertIn("agy     its own default (it gave no list)", self.status()["summary"])
-        self.assertIn("claude:sonnet,agy", self.state()["choosing"])
+        self.assertIn("agy,claude:sonnet", self.state()["choosing"])
 
     def demo(self, topic, *args):
         with mock.patch.dict(os.environ, {"TMPDIR": str(self.base)}):
@@ -180,7 +183,7 @@ class WhoTest(Sandbox):
         code, _, err = self.swarm("answer", "d1", "none")
         self.assertEqual((code, self.state("d1")["phase"]), (1, "asking"))
         self.assertIn("discard d1", err)
-        self.assertIn("Answer 1 to 3, or a team", self.swarm("answer", "d1", "opus")[2])
+        self.assertIn("Answer 1 to 3, a preset name, or a team", self.swarm("answer", "d1", "opus")[2])
         self.assertEqual(self.swarm("answer", "d1", "1")[0], 0)
         self.assertEqual(self.state("d1")["phase"], "planned")
         self.assertEqual({c["kind"] for c in self.calls()}, {"claude"})
