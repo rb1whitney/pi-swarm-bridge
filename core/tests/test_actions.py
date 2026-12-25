@@ -95,7 +95,7 @@ class BoardListTest(Sandbox):
         found = {t["topic"]: t for t in __import__("json").loads(self.swarm("board", "--json")[1])}
         self.assertEqual((found["t1"]["is_run"], found["chat"]["is_run"]), (True, False))
         self.assertEqual(found["chat"]["posts"], 1)
-        self.assertEqual(found["t1"]["lead"], "claude-lead")
+        self.assertEqual(found["t1"]["lead"], "agy-lead")
 
 
 class ReviewChecklistTest(Sandbox):

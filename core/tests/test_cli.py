@@ -14,7 +14,8 @@ from fakes import Sandbox, comm, env, flow, git, swarm
 
 class TeamTest(Sandbox):
     def test_picks_from_what_is_installed_and_lets_the_host_lead(self):
-        for have, host, want in ((["claude", "pi", "agy", "codex"], "agy", "agy,claude,pi"),
+        for have, host, want in ((["claude", "pi", "agy", "codex"], "agy", "agy,claude,codex"),
+                                 (["claude", "pi", "agy", "codex"], "claude", "agy,claude,codex"),
                                  (["claude", "pi"], "pi", "pi,claude,pi"), (["agy"], None, "agy,agy,agy")):
             self.assertEqual(env.auto_team(host, have), want)
         with self.assertRaisesRegex(comm.CommError, "nobody to ask"):
@@ -33,7 +34,7 @@ class TeamTest(Sandbox):
         self.swarm("team", "agy,claude:haiku")
         self.assertEqual(env.describe(env.choose_team()), "agy-lead, claude-builder [haiku]")
         out = self.swarm("team", "auto")[1]
-        self.assertIn("not chosen yet", out)
+        self.assertIn("not saved", out)
         self.assertNotIn("pi-builder", out)
 
     def test_claude_never_runs_on_the_default_model_unasked(self):
@@ -102,11 +103,11 @@ class FirstRunTest(Sandbox):
         self.assertEqual(sorted(self.base.rglob("*")), before)
 
     def test_doctor_live_names_the_agent_that_does_not_answer(self):
-        with mock.patch.dict(os.environ, {"FAKE_DIE": "pi"}):
+        with mock.patch.dict(os.environ, {"FAKE_DIE": "claude"}):
             code, out, _ = self.swarm("doctor", "--live")
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"fail +pi edits +pi-builder failed \(exit 3\): no quota")
-        self.assertRegex(out, r"ok +claude answers")
+        self.assertRegex(out, r"fail +claude edits +claude-builder failed \(exit 3\): no quota")
+        self.assertRegex(out, r"ok +agy answers")
 
     def test_doctor_live_tries_the_team_that_will_work_and_leaves_nothing_behind(self):
         before = sorted(self.base.rglob("*"))
@@ -153,7 +154,7 @@ class MessagesTest(Sandbox):
     def test_errors_say_what_to_do(self):
         (self.base / "plain").mkdir()
         cases = [
-            (("solve",), "Say what to solve"),
+            (("solve",), "What would you like to solve"),
             (("approve",), "Nothing here is waiting for approval"),
             (("approve", "nope"), "no solve named 'nope'"),
             (("cancel",), "Nothing is running here"),

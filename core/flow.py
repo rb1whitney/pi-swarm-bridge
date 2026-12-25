@@ -60,7 +60,7 @@ def questions(answer):
 def ask_text(state):
     if state.get("choosing"):
         kept = ("This team is for the demo only; it is not saved." if state.get("demo") else
-                "Your team is kept for every repository; `team` changes it.")
+                "This pick applies to this run only; `team <spec>` saves a regular team.")
         lines = ["Who should work on this? Nobody has started yet.", *state["questions"], kept]
     else:
         lines = ["Before they plan, the agents want to know:", *(f"- {q}" for q in state["questions"])]
@@ -75,6 +75,79 @@ def checklist(review):
         if match:
             found.append({"met": match.group(1) == "MET", "text": comm._printable(match.group(2).strip(), 300)})
     return found[:50]
+
+
+def _norm_rel_path(raw, ban_globs=True):
+    """Normalize a repo-relative path for SPLIT validation; return None if unsafe or invalid."""
+    p = raw.strip().strip("`'\"").replace("\\", "/")
+    if not p or len(p) > 240 or any(ord(c) < 0x20 or ord(c) == 0x7F or c in comm.HIDDEN for c in p):
+        return None
+    while p.startswith("./"):
+        p = p[2:]
+    p = p.rstrip("/")
+    if not p or p.startswith("/") or p.startswith("~") or ":" in p.split("/")[0]:
+        return None
+    if ban_globs and any(ch in p for ch in "*?[{"):
+        return None
+    parts = [seg for seg in p.split("/") if seg]
+    if not parts or any(seg in (".", "..") for seg in parts):
+        return None
+    return "/".join(parts)
+
+
+def _paths_overlap(a, b):
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
+
+
+def parse_split(plan):
+    """Parse an optional SPLIT section of 2-3 disjoint workstreams: `- path1, path2 | task`.
+
+    Returns [] unless there are 2-3 valid, repo-relative, mutually non-overlapping workstreams.
+    """
+    lines = plan.splitlines()
+    start = next((i + 1 for i, ln in enumerate(lines) if re.fullmatch(r"\W*SPLIT\W*", ln.strip())), None)
+    if start is None:
+        return []
+    bullet_re = re.compile(r"(?:[-*]|\d+[.)])\s*(.+?)\s*\|\s*(.+)")
+    streams = []
+    tail = lines[start:]
+    for idx, ln in enumerate(tail):
+        stripped = ln.strip()
+        if not stripped:
+            if streams:
+                if any(bullet_re.match(rest.strip()) for rest in tail[idx + 1:]):
+                    return []
+                break
+            continue
+        m = bullet_re.match(stripped)
+        if not m:
+            if streams:
+                if any(bullet_re.match(rest.strip()) for rest in tail[idx + 1:]):
+                    return []
+                break
+            return []
+        raw_paths = [p for p in m.group(1).split(",") if p.strip()]
+        task = comm._printable(m.group(2).strip(), 400)
+        if not raw_paths or not task:
+            return []
+        normed = [_norm_rel_path(p, ban_globs=True) for p in raw_paths]
+        if any(p is None for p in normed):
+            return []
+        streams.append({"paths": normed, "task": task})
+    if not 2 <= len(streams) <= 3:
+        return []
+    seen = []
+    for s in streams:
+        for p in s["paths"]:
+            if any(_paths_overlap(p, prev) for prev in seen):
+                return []
+        seen.extend(s["paths"])
+    return streams
+
+
+def _in_scope(filepath, scopes):
+    norm = _norm_rel_path(filepath, ban_globs=False)
+    return norm is not None and any(norm == s or norm.startswith(s + "/") for s in scopes)
 
 
 def changed_files(worktree, base):
@@ -287,7 +360,10 @@ class Flow:
         self.step(f"{self.lead['name']} writes the plan")
         plan = self.ask(self.lead, (
             "Write the final plan in under 300 words, taking the replies and the user's posts into account: goal, "
-            "exact changes per file, tests to add, what is out of scope. Say which objections you rejected and why."))
+            "exact changes per file, tests to add, what is out of scope. Say which objections you rejected and why. "
+            "Only if the problem clearly spans independent modules with non-overlapping files and genuinely benefits "
+            "from parallel building, end with a line `SPLIT` followed by 2-3 lines of `- <path1, path2> | <task>`. "
+            "Most problems need one builder — omit SPLIT unless truly complex."))
         plan_id = self.post(self.lead["name"], "decision", plan)
         late = {}
         if voters:
@@ -297,13 +373,24 @@ class Flow:
                 "what will go wrong."))
         still = {n: t for n, t in late.items() if verdict(t, ("AGREE", "OBJECT")) != "AGREE"}
         noise = self.tidy(plan)
-        self.save(phase="planned", step="waiting for you", plan=plan, plan_id=plan_id, objections=still, noise=noise)
+        split = parse_split(plan)
+        self.save(phase="planned", step="waiting for you", plan=plan, plan_id=plan_id, objections=still, noise=noise,
+                  split=split, parallel=False)
         self.notify(f"The plan for {self.topic} is ready. Objections still open: {', '.join(still) or 'none'}. Show "
                     f"the user the plan; only the user approves it, with: {self.hint('approve')}")
 
     def plan_text(self):
         lines = [f"PLAN for {self.topic}", "", text_only(self.s["plan"]), ""]
         lines += [f"Still objects, {n}: {text_only(t)}\n" for n, t in self.s["objections"].items()]
+        split = self.s.get("split") or []
+        if split:
+            lines.append(f"Parallel split ({len(split)} disjoint workstreams):")
+            for i, ws in enumerate(split, 1):
+                lines.append(f"  {i}. {', '.join(ws['paths'])} | {ws['task']}")
+            lines.append(
+                f"Use `{self.hint('approve')} --parallel` for parallel build, "
+                f"or plain `{self.hint('approve')}` for one builder."
+            )
         lines.append(f"Check: {comm._printable(self.s['check'] or 'none, so nothing will be tested')}")
         if env.same_model(self.team):
             lines.append(f"Note: {env.same_model(self.team)}")
@@ -344,13 +431,48 @@ class Flow:
         self.out(f"  exit {code}")
         return code, f"`{check}` exited {code}\n\n{text[-TAIL_CHARS:]}"
 
+    def _build_parallel(self, split):
+        """Run 2-3 builder clones in parallel on disjoint scopes inside the shared worktree."""
+        clones = [{**self.builder, "name": f"{self.builder['kind']}-builder-{i}"} for i in range(1, len(split) + 1)]
+        self.step(f"{len(clones)} parallel builders build disjoint workstreams")
+        errors = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(clones)) as pool:
+            jobs = {}
+            for clone, ws in zip(clones, split, strict=True):
+                paths = ", ".join(ws["paths"])
+                sub_task = (
+                    f"Carry out ONLY your assigned workstream from the approved plan: {ws['task']}\n"
+                    f"Allowed paths: {paths}\n"
+                    "Edit ONLY files within your allowed paths; do not modify any other files. "
+                    "Afterwards list the files you changed."
+                )
+                jobs[pool.submit(self.ask, clone, sub_task, "", True, "build")] = clone["name"]
+            for job in concurrent.futures.as_completed(jobs):
+                name = jobs[job]
+                try:
+                    built = job.result()
+                except comm.CommError as exc:
+                    errors.append(f"{name}: {exc}")
+                    self.post(name, "blocker", str(exc))
+                else:
+                    self.post(name, "done", built)
+        if errors:
+            raise comm.CommError("Parallel build failed: " + "; ".join(errors))
+        allowed = [p for ws in split for p in ws["paths"]]
+        edited = [f for f in changed_files(self.work, self.s["base"]) if f not in self.s["noise"]]
+        outside = [f for f in edited if not _in_scope(f, allowed)]
+        self.save(outside_scope=outside)
+        if outside:
+            msg = f"Parallel build edited files outside declared SPLIT scopes: {', '.join(outside)}"
+            self.post("swarm", "reply", msg)
+
     def build(self):
         builder, reviewer = self.builder["name"], self.reviewer["name"]
         request = self.s.pop("request", None)
         sent_back = ("The user looked at the result and sent it back." if request else
                      "The user sent the plan back before approving it." if "plan" in self.s.get("changes", []) else "")
         began = len(self.s.get("rounds", []))
-        self.save(lesson=None, lessons_used=len(retro.kept(self.s["repo"])))
+        self.save(lesson=None, outside_scope=[], lessons_used=len(retro.kept(self.s["repo"])))
         if request:
             task = ("The user looked at the result and wants something changed: do what their latest post asks, and "
                     "no more.")
@@ -366,11 +488,17 @@ class Flow:
                     self.post("swarm", "reply", f"Before any change: {report}")
         for attempt in range(1, MAX_FIXES + 2):
             again = f", attempt {attempt}" if attempt > 1 else ""
-            self.step(f"{builder} builds{again}")
-            built = self.ask(self.builder, task, feedback, write=True, job="build")
-            self.post(builder, "done", built)
+            use_parallel = attempt == 1 and not request and self.s.get("parallel") and self.s.get("split")
+            if use_parallel:
+                self._build_parallel(self.s["split"])
+            else:
+                self.step(f"{builder} builds{again}")
+                built = self.ask(self.builder, task, feedback, write=True, job="build")
+                self.post(builder, "done", built)
             if not self.diff().strip():
-                self.s["turns"][-1]["outcome"] = "no_edit"
+                with self._lock:
+                    if self.s.get("turns"):
+                        self.s["turns"][-1]["outcome"] = "no_edit"
                 raise comm.CommError(
                     f"{builder} changed no files. The board has its answer. If it may not edit files, `doctor --live` "
                     "says so, and `team` sets another builder for the next solve.")
@@ -440,7 +568,7 @@ class Flow:
 
     @property
     def ready(self):
-        return self.s.get("review") == "PASS" and self.s.get("check_exit") == 0
+        return self.s.get("review") == "PASS" and self.s.get("check_exit") == 0 and not self.s.get("outside_scope")
 
     def summary(self):
         s = self.s
@@ -461,6 +589,9 @@ class Flow:
                          + ", ".join(comm._printable(f) for f in apart[:10]))
         if env.git(self.work, "rev-parse", "HEAD").strip() != s["base"]:
             lines.append("- Note: an agent made a commit on the solve branch; nothing was pushed by this tool")
+        if s.get("outside_scope"):
+            lines.append("- Parallel build edited files outside SPLIT scopes: "
+                         + ", ".join(comm._printable(f) for f in s["outside_scope"][:10]))
         lines += [f"- Still objects to the plan: {n}" for n in s["objections"]]
         lines += [f"- See it:  {self.hint('diff')}", f"- Keep it: {self.hint('apply')}",
                   f"- Change it: {self.hint('change')} <what to change>", f"- Drop it: {self.hint('discard')}",

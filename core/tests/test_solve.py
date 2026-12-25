@@ -25,15 +25,15 @@ class PlanTest(Sandbox):
     def test_open_objection_reaches_the_user(self):
         with mock.patch.dict(os.environ, {"FAKE_OPINION": "OBJECT"}):
             _, out, _ = self.plan("--check", "true")
-        self.assertIn("Still objects, pi-builder", out)
-        self.assertIn("Still objects to the plan: agy-reviewer", self.swarm("approve")[1])
+        self.assertIn("Still objects, claude-builder", out)
+        self.assertIn("Still objects to the plan: codex-reviewer", self.swarm("approve")[1])
 
     def test_one_dead_agent_does_not_end_the_discussion(self):
-        with mock.patch.dict(os.environ, {"FAKE_DIE": "agy"}):
+        with mock.patch.dict(os.environ, {"FAKE_DIE": "codex"}):
             code, out, _ = self.plan()
         self.assertEqual((code, self.state()["phase"]), (0, "planned"))
         self.assertIn("no quota", [m for m in self.board() if m["type"] == "blocker"][0]["body"])
-        self.assertIn("Does `agy` answer when you run it yourself?", out)
+        self.assertIn("Does `codex` answer when you run it yourself?", out)
 
     def test_the_user_can_change_the_plan_before_approving(self):
         self.plan()
@@ -54,10 +54,9 @@ class PlanTest(Sandbox):
         self.assertIn("mind the tests", build)
 
     def test_notify_addresses_only_the_named_session_and_names_its_own_command(self):
-        env.save_team("claude,pi,agy")
         for host, text in (("claude", "/swarm approve t1"), ("agy", "/swarm-bridge:approve t2")):
             topic = text[-2:]
-            self.swarm("solve", "x", "--topic", topic, "--host", host, "--notify", host)
+            self.swarm("solve", "x", "--topic", topic, "--host", host, "--team", "agy,claude,agy", "--notify", host)
             mine = [m for m in self.board(topic) if comm.addressed(m, host)]
             self.assertEqual(len(mine), 1)
             self.assertIn(text, mine[0]["body"])
@@ -79,7 +78,7 @@ class BuildTest(Sandbox):
         self.swarm("approve")
         writers = {c["kind"] for c in self.calls()
                    if {"read,grep,find,ls,edit,write", "Read,Grep,Glob,Edit,Write", "accept-edits"} & set(c["args"])}
-        self.assertEqual(writers, {"pi"})
+        self.assertEqual(writers, {"claude"})
         self.assertFalse([c for c in self.calls() if any("bash" in a.lower() for a in c["args"][:-1])])
         self.assertEqual({c["cwd"] for c in self.calls()}, {str(self.tree)})
         self.assertEqual({c["turn"] for c in self.calls()}, {"1"})
