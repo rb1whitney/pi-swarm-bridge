@@ -46,10 +46,10 @@ class WhoTest(Sandbox):
         self.assertFalse(self.log.exists())  # no agent was started
         self.assertFalse(Path(self.state()["worktree"]).exists())  # worktree is lazy
         text = self.status()["summary"]
-        for line in ("  claude  haiku (small), sonnet (medium), opus (large)", "  pi      acme/: small-1",
-                     "  agy     big-2-high", "  codex   o-3", "  1. none", "  3. agy,claude:sonnet",
-                     "  4. agy,agy,claude:sonnet"):
-            self.assertIn(f"\n{line}\n", text)
+        for line in ("Agents on PATH: claude, pi, agy, codex.", "  1. none — single agent (no swarm)",
+                     "  3. agy,claude:sonnet — agy plans & reviews, claude builds",
+                     "  4. agy,agy,claude:sonnet — agy plans & builds, claude reviews"):
+            self.assertIn(line, text)
         self.assertNotIn("billed", text)
         self.assertEqual(self.swarm("answer", "t1", "opus")[0], 1)
         self.assertEqual(self.state()["phase"], "asking")
@@ -78,7 +78,7 @@ class WhoTest(Sandbox):
         with mock.patch.dict(os.environ, {"FAKE_LOGIN": "Logged in using an API key - sk-x"}):
             self.plan("--host", "claude")
             text = self.status()["summary"]
-            self.assertIn("codex   o-3 (billed per use)\n", text)
+            self.assertIn("codex (billed per use)", text)
             self.assertNotIn("sk-x", text)
             self.assertIn("billed per use", self.swarm("doctor")[1])
 
@@ -164,7 +164,7 @@ class WhoTest(Sandbox):
     def test_an_agent_without_a_list_can_still_be_chosen(self):
         with mock.patch.dict(os.environ, {"FAKE_DIE": "agy"}):
             self.plan("--host", "claude")
-            self.assertIn("agy     its own default (it gave no list)", self.status()["summary"])
+            self.assertIn("agy", self.status()["summary"])
         self.assertIn("agy,claude:sonnet", self.state()["choosing"])
 
     def demo(self, topic, *args):
@@ -176,10 +176,10 @@ class WhoTest(Sandbox):
         run = self.status("d1")
         self.assertEqual(run["phase"], "asking")
         self.assertFalse(self.log.exists())  # no agent was started
-        self.assertIn("  1. claude:sonnet,claude:sonnet,claude:opus\n", run["summary"])
+        self.assertIn("  1. claude:sonnet,claude:sonnet,claude:opus —", run["summary"])
         self.assertIn("for the demo only", run["summary"])
         self.assertNotIn("none", run["summary"])
-        self.assertIn("Who? 1 only claude, 2 agy builds, 3 agy reviews", run["actions"][0]["input"])
+        self.assertIn("Choose a number, preset, or team", run["actions"][0]["input"])
         code, _, err = self.swarm("answer", "d1", "none")
         self.assertEqual((code, self.state("d1")["phase"]), (1, "asking"))
         self.assertIn("discard d1", err)

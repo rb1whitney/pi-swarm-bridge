@@ -32,13 +32,14 @@ const ARGS: Record<string, (topic: string, flags: string[]) => string[]> = {
 	demo: () => ["demo", "--background", "--host", "pi"],
 	solve: () => ["solve", "--background", "--host", "pi", "-"],
 	approve: (t, flags) => ["approve", "--background", "--host", "pi", ...flags, t],
+	"approve-parallel": (t) => ["approve", "--background", "--host", "pi", "--parallel", t],
 	change: (t) => ["change", t, "--background", "--host", "pi", "-"],
 	say: (t) => ["say", t, "-"],
-	apply: (t) => ["apply", t],
+	apply: (t, flags) => ["apply", ...flags, t],
 	discard: (t) => ["discard", t],
 	cancel: (t) => ["cancel", t],
 	answer: (t) => ["answer", t, "--background", "--host", "pi", "-"],
-	learn: (t) => ["learn", t],
+	learn: (t, flags) => ["learn", t, ...flags],
 };
 const SAID: Record<string, string> = {
 	demo: "A real run on a throwaway project with one bug. Your own files are not involved.",
@@ -48,7 +49,7 @@ const SAID: Record<string, string> = {
 	say: "They read it on their next turn.",
 	answer: "Passed on. The plan comes next.",
 };
-const SOLVE_USAGE = "What would you like to solve? Example: /swarm solve the login page logs people out (single agent is the default unless a swarm is needed).";
+const SOLVE_USAGE = "What would you like to solve? Example: /swarm solve the login page logs people out";
 const NO_SWARM = "No swarm. Your request is in the editor; press Enter to give it to pi.";
 const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
@@ -194,9 +195,8 @@ export function createExtension(core: Core = realCore) {
 			}
 			const [said, ok] = await act(choice.id, text, ctx, topic);
 			ctx.ui.notify(said, ok ? "info" : "error");
-			// After an answer the core did not understand, the choices have to be in sight again.
+			// After an answer the core did not understand, keep choices in sight; otherwise stay closed.
 			if (!ok && choice.id === "answer") return open(ctx);
-			if (ok && !["discard", "apply"].includes(choice.id) && !said.startsWith("No swarm")) return open(ctx);
 		};
 
 		pi.registerCommand("swarm", {
@@ -241,7 +241,17 @@ export function createExtension(core: Core = realCore) {
 						const named = tokens.filter((t) => t !== "--parallel").join(" ");
 						return tell(await command(sub, "", ctx, named, tokens.includes("--parallel") ? ["--parallel"] : []));
 					}
-					case "apply": case "cancel": case "discard": case "learn":
+					case "apply": {
+						const tokens = rest.split(/\s+/).filter(Boolean);
+						const named = tokens.filter((t) => t !== "--anyway").join(" ");
+						return tell(await command(sub, "", ctx, named, tokens.includes("--anyway") ? ["--anyway"] : []));
+					}
+					case "learn": {
+						const topic = about(rest);
+						const text = words(rest);
+						return tell(await command(sub, "", ctx, topic, text ? [text] : []));
+					}
+					case "cancel": case "discard":
 						return tell(await command(sub, "", ctx, rest));
 					case "change": case "say": case "answer":
 						return tell(await command(sub, words(rest), ctx, about(rest)));

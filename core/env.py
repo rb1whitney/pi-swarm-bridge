@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import textwrap
 from pathlib import Path
 
 import comm
@@ -273,7 +272,7 @@ def model_lines(kind, models, most=4):
 
 
 def who_is_here(host, models, demo=False, saved=None):
-    """(lines, teams): the agents and models there are, and a few teams to start from. The user decides.
+    """(lines, teams): concise options for who should work on this. The user decides.
 
     A demo is there to show a team, so it does not offer to go without one."""
     have = installed()
@@ -281,16 +280,9 @@ def who_is_here(host, models, demo=False, saved=None):
         return [], []
     me = host if (demo and host in have) else default_lead(host, have)
     paid = {k for k in have if pays_per_use(k)}
-    lines = ["You have these agents and models (the newest of each; `capabilities` lists all):"]
-    for kind in have:
-        found = model_lines(kind, models.get(kind))
-        found[0] += " (billed per use)" if kind in paid else ""
-        for i, text in enumerate(found):
-            lines += textwrap.wrap(text, 78, initial_indent=f"  {'' if i else kind:<7} ", subsequent_indent=" " * 12,
-                                   break_on_hyphens=False)
-    if any("|" in line for line in lines):
-        lines.append("  (low|high) means pick one, as in name-high.")
-    options = [] if demo else [("none", "no swarm, for a small, clear fix (single agent)")]
+    agent_tags = [f"{k} (billed per use)" if k in paid else k for k in have]
+    lines = [f"Agents on PATH: {', '.join(agent_tags)}. (`capabilities` lists models)"]
+    options = [] if demo else [("none", "single agent (no swarm)")]
     if saved and not demo:
         try:
             saved_desc = describe(parse_team(saved))
@@ -313,19 +305,15 @@ def who_is_here(host, models, demo=False, saved=None):
             differs = [n for n in names if me != "claude" or not (model_name({"model": n}) or "").startswith("Claude")]
             other = f"{k}:{(differs or names)[0]}" if names else k
             mine = spec(parse_team(f"{me},{me}")).split(",")[0]  # with its default model, if there is one
-            options += [(f"{mine},{other}", f"another model writes it: {me} plans and reviews, {k} builds"),
-                        (f"{mine},{mine},{other}", f"another model checks it: {me} plans and builds, {k} reviews")]
+            options += [(f"{mine},{other}", f"{me} plans & reviews, {k} builds"),
+                        (f"{mine},{mine},{other}", f"{me} plans & builds, {k} reviews")]
     seen = {t for t, _ in options}
     for pname, pspec in sorted(saved_presets().items()):
         if pspec not in seen:
             options.append((pspec, f"preset '{pname}'"))
             seen.add(pspec)
-    lines += ["", "A team takes about 7 agent turns for a small fix; one agent takes 1.",
-              "You see the plan before anything is built. Some ways to start:"]
-    lines += [f"  {i}. {team}\n     {what}" for i, (team, what) in enumerate(options, 1)]
-    lines += ["Answer with a number, a preset name, or write your own as lead,builder,reviewer. The lead plans;",
-              f"with two names it also reviews. Each is an agent or agent:model, "
-              f"such as {TEAM_EXAMPLE if me == 'claude' else me}."]
+    lines += [f"  {i}. {team} — {what}" for i, (team, what) in enumerate(options, 1)]
+    lines.append("Reply with a number, preset name, or lead,builder[,reviewer].")
     return lines, [team for team, _ in options]
 
 

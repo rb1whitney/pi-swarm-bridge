@@ -7,7 +7,7 @@ const token = hash.get("token") || "";
 let linked = hash.get("topic") || "";
 const $ = (id) => document.getElementById(id);
 const state = { tab: "active", filter: "", runs: [], start: [], topics: [], open: null, view: "overview", detail: null, asking: null };
-const FINISHED = ["applied", "discarded", "cancelled", "failed"];
+const FINISHED = ["applied", "discarded"];
 
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -251,7 +251,6 @@ function bind() {
     if (e.key === "Escape") { if (typing) document.activeElement.blur(); else closeDrawer(); return; }
     if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "/") { e.preventDefault(); $("filter").focus(); return; }
-    if (e.key === "r") return load();
     const tab = { 1: "active", 2: "finished", 3: "topics" }[e.key];
     if (tab) { state.tab = tab; draw(); return; }
     // With a run open, its keys are the same as in Claude Code and pi.
