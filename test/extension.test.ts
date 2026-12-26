@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
+import { type FindProject, findProject } from "../extensions/core.ts";
 import { createExtension } from "../extensions/index.ts";
 import { DONE, FAILED, load, PLANNED, RUN } from "./fake-pi.ts";
 
@@ -31,8 +36,95 @@ test("solve sends the problem over stdin and its options as arguments", async ()
 	const i = seen.calls.findIndex((c) => c[0] === "solve");
 	assert.deepEqual(seen.calls[i], ["solve", "--background", "--host", "pi", "--check", "npm run t", "--team", "pi,claude", "-"]);
 	assert.equal(seen.stdins[i], `it's "broken"; $(id)`);
-	assert.match((await swarm("fix the login"))![0], /\/swarm solve fix the login/);
 	close();
+});
+
+test("a problem in plain words is solved without the word solve", async () => {
+	const { seen, swarm, close } = load([RUN]);
+	const problem = "using my team please review the login page.\ntest the checks";
+	assert.match((await swarm(problem))![0], /plan comes to you/);
+	assert.equal(seen.stdins[seen.calls.findIndex((c) => c[0] === "solve")], problem);
+	close();
+});
+
+test("a mistyped, moved or single word starts nobody", async () => {
+	const { swarm, ran, close } = load([PLANNED]);
+	assert.match((await swarm("aprove fix-login-1"))![0], /Did you mean \/swarm approve fix-login-1\?/);
+	assert.match((await swarm("stauts"))![0], /Did you mean \/swarm status\?/);
+	assert.match((await swarm("learn always run lint"))![0], /now \/swarm-team learn always run lint/);
+	assert.match((await swarm("login"))![0], /There is no command 'login'/);
+	assert.equal(ran("solve").length + ran("approve").length, 0);
+	close();
+});
+
+test("a new problem that starts with a command word says how to ask it", async () => {
+	const { swarm, close } = load([]);
+	assert.match((await swarm("change the login page"))![0], /\/swarm solve change the login page/);
+	close();
+});
+
+// `/repo` has no commit, `/work/app` is a project.
+const inHome: FindProject = async (folder) => (["~/app", "/work/app"].includes(folder)
+	? { ok: true, project: "/work/app" } : { ok: false, why: `${folder} is a git repository without a commit.` });
+
+test("a folder without a project keeps the request until one is named", async () => {
+	let isHome = true;
+	const { seen, swarm, ran, close } = load([], (args) => (args[0] === "solve" && isHome ? { ok: false, err: "Make one first" } : undefined), {}, inHome);
+	const said = (await swarm('--check "npm t" fix the login'))![0];
+	assert.match(said, /without a commit[\s\S]*request is kept[\s\S]*\/swarm --in <folder>/);
+	assert.doesNotMatch(said, /Make one first/);
+	assert.match((await swarm("--in /nowhere"))![0], /without a commit/);
+	isHome = false;
+	assert.match((await swarm("--in ~/app"))![0], /plan comes to you/);
+	assert.ok(ran("solve")[1]!.includes("npm t"));
+	const i = seen.calls.findLastIndex((c) => c[0] === "solve");
+	assert.equal(seen.stdins[i], "fix the login");
+	assert.equal(seen.cwds[i], "/work/app");
+	assert.match((await swarm("--in ~/app"))![0], /Describe a problem/);
+	assert.equal(ran("solve").length, 2);
+	close();
+});
+
+test("one solve can span several repositories, and a wrong one is reported as it is", async () => {
+	const good = load([RUN]);
+	await good.swarm('--repo ~/app --repo "/work/my infra" unify the accounts');
+	assert.deepEqual(good.ran("solve")[0], ["solve", "--background", "--host", "pi", "--repo", "~/app", "--repo", "/work/my infra", "-"]);
+	good.close();
+	const bad = load([], (args) => (args[0] === "solve" ? { ok: false, err: "Directory does not exist: /nope" } : undefined), {}, inHome);
+	assert.equal((await bad.swarm("--repo /nope fix the login"))![0], "Directory does not exist: /nope");
+	bad.close();
+});
+
+test("a kept request does not start after the user asked for something else", async () => {
+	const { swarm, ran, close } = load([], (args) => (args[0] === "solve" ? { ok: false, err: "no commit" } : undefined), {}, inHome);
+	await swarm("fix the login");
+	await swarm("--in ~/app status");
+	assert.match((await swarm("--in ~/app"))![0], /Describe a problem/);
+	assert.equal(ran("solve").length, 1);
+	close();
+});
+
+test("the project does not change while agents work", async () => {
+	const { swarm, ran, close } = load([RUN], undefined, {}, inHome);
+	assert.match((await swarm("--in ~/app fix it now"))![0], /still working in \/repo/);
+	assert.equal(ran("solve").length, 0);
+	close();
+});
+
+test("findProject tells a project from an empty repository, a plain folder and nothing", async () => {
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "swarm-find-")));
+	try {
+		const git = (...args: string[]) => execFileSync("git", ["-C", join(dir, "app"), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args]);
+		mkdirSync(join(dir, "app", "src"), { recursive: true });
+		assert.match(JSON.stringify(await findProject("app", dir)), /not in a git repository/);
+		git("init", "-q");
+		assert.match(JSON.stringify(await findProject("app", dir)), /without a commit/);
+		git("commit", "-q", "--allow-empty", "-m", "x");
+		assert.deepEqual(await findProject("app/src", dir), { ok: true, project: join(dir, "app") });
+		assert.match(JSON.stringify(await findProject("nope", dir)), /There is no folder/);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("an empty solve asks what to solve, without an error, and starts nothing", async () => {
