@@ -77,7 +77,7 @@ export function parseSolve(text: string): { options: string[]; problem: string }
 	const options: string[] = [];
 	let problem = text.trim();
 	for (;;) {
-		const m = /^--(omnigent|no-check|(check|team)\s+(?:"([^"]*)"|(\S+)))(?:\s+|$)/.exec(problem);
+		const m = /^--(omnigent|no-check|(check|team|topic)\s+(?:"([^"]*)"|(\S+)))(?:\s+|$)/.exec(problem);
 		if (!m) break;
 		options.push(...(m[2] ? [`--${m[2]}`, m[3] ?? m[4] ?? ""] : [`--${m[1]}`]));
 		problem = problem.slice(m[0].length);

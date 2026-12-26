@@ -542,10 +542,11 @@ class Flow:
             task = ("Fix the problems found by the check and the review, changing as little as possible. If you think "
                     "a finding is wrong, leave the code and say why.")
             feedback = f"\nCURRENT DIFF\n{readable[:DIFF_CHARS]}"
-        self.look_back(retro.trouble(self.s, self.s["rounds"][began:], sent_back))
+        # Save and notify BEFORE running retro so finished work is never held hostage.
         self.save(phase="done", step="waiting for you")
         self.post("swarm", "done", self.summary())
         self.notify(self.summary())
+        self.look_back(retro.trouble(self.s, self.s["rounds"][began:], sent_back))
 
     def look_back(self, facts):
         """A blameless retro, only when something went wrong. It suggests one lesson; the user keeps it or does not."""
@@ -568,7 +569,11 @@ class Flow:
 
     @property
     def ready(self):
-        return self.s.get("review") == "PASS" and self.s.get("check_exit") == 0 and not self.s.get("outside_scope")
+        return (
+            self.s.get("review") == "PASS"
+            and self.s.get("check_exit") in (0, None)
+            and not self.s.get("outside_scope")
+        )
 
     def summary(self):
         s = self.s
@@ -576,8 +581,10 @@ class Flow:
             "passed" if s["check_exit"] == 0 else f"FAILED with exit {s['check_exit']}")
         if s.get("check_before") not in (None, 0):
             check += " (it already failed before the change)"
+        head = ("READY (no tests configured)" if (self.ready and s["check_exit"] is None)
+                else "READY" if self.ready else "NEEDS YOUR ATTENTION")
         lines = [
-            f"{'READY' if self.ready else 'NEEDS YOUR ATTENTION'}: {s['title']}",
+            f"{head}: {s['title']}",
             f"- Check: {check}",
             f"- Review by {self.reviewer['name']}: {s['review'] or 'unclear'} after {s['attempts']} "
             f"build{'s' if s['attempts'] > 1 else ''}",

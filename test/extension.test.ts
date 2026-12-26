@@ -18,7 +18,7 @@ test("solve sends the problem over stdin and its options as arguments", async ()
 test("an empty solve asks what to solve, without an error, and starts nothing", async () => {
 	const { swarm, ran, close } = load([RUN]);
 	const [text, kind] = (await swarm("solve"))!;
-	assert.match(text, /What would you like to solve.*single agent is the default/);
+	assert.match(text, /What would you like to solve/);
 	assert.equal(kind, "info");
 	assert.equal(ran("solve").length, 0);
 	close();

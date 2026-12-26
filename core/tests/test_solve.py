@@ -140,8 +140,8 @@ class BuildTest(Sandbox):
         self.plan()
         _, out, _ = self.swarm("approve")
         self.assertIn("not run", out)
-        self.assertNotIn("READY", out)
-        self.assertFalse(self.status()["ready"])
+        self.assertIn("READY (no tests configured)", out)
+        self.assertTrue(self.status()["ready"])
 
     def test_review_that_changes_files_does_not_count(self):
         self.plan("--check", "true")

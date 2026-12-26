@@ -29,14 +29,25 @@ class PresetsAndConfigTest(Sandbox):
         for bad in ("agy", "claude", "none", "auto", "save", "123", "bad name"):
             self.assertEqual(self.swarm("team", "save", bad, "agy,claude")[0], 1, bad)
 
-    def test_saved_team_still_offers_none_first_and_saved_second(self):
+    def test_saved_team_starts_immediately_without_interview(self):
         env.save_team("agy,claude:sonnet,agy")
         code, out, _ = self.swarm("solve", "fix bug", "--topic", "t1", "--host", "agy", "--background")
-        self.assertEqual((code, out.strip(), self.state()["phase"]), (0, "topic=t1", "asking"))
-        self.assertFalse(Path(self.state()["worktree"]).exists())
-        choosing = self.state()["choosing"]
-        self.assertEqual(choosing[0], "none")
-        self.assertEqual(choosing[1], "agy,claude:sonnet,agy")
+        self.assertEqual((code, out.strip()), (0, "topic=t1"))
+        self.assertNotEqual(self.state()["phase"], "asking")
+        self.assertTrue(Path(self.state()["worktree"]).is_dir())
+
+    def test_zero_slug_commands_and_distinct_cancel_key(self):
+        self.swarm("solve", "fix bug", "--topic", "t1", "--host", "agy", "--background")
+        # Answer without naming topic slug auto-picks sole waiting run.
+        self.assertEqual(self.swarm("answer", "1")[0], 0)
+        self.assertEqual(self.state("t1")["phase"], "discarded")
+        # Remarks rejected on discarded run.
+        self.assertEqual(self.swarm("say", "t1", "hello")[0], 1)
+        # Cancel uses key 'k', Drop uses key 'x' (no collision).
+        running_keys = {a["id"]: a["key"] for a in self.status("t1")["actions"]}
+        self.assertNotIn("cancel", running_keys)
+        from fakes import swarm as swarm_mod
+        self.assertEqual({a["id"]: a["key"] for a in swarm_mod.actions(self.state("t1"), True)}["cancel"], "k")
 
     def test_preset_name_can_be_used_as_answer_or_flag(self):
         env.save_preset("duo", "agy,claude:sonnet")
