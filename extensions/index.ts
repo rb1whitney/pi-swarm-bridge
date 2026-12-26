@@ -70,7 +70,11 @@ export function createExtension(core: Core = realCore) {
 		let isPolling = false;
 		let view: SwarmView | undefined;
 
-		const current = () => runs.find((r) => r.topic === focus) ?? runs[0];
+		const current = () => {
+			const pinned = runs.find((r) => r.topic === focus);
+			if (pinned && !["applied", "discarded"].includes(pinned.phase)) return pinned;
+			return runs.find((r) => !["applied", "discarded"].includes(r.phase));
+		};
 
 		const widget = (ctx: ExtensionContext) => {
 			if (!ctx.hasUI) return;
