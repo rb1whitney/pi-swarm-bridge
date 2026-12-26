@@ -7,6 +7,8 @@ import { type Action, clean, oneLine, type Post, type Run, since } from "./core.
 export type Tab = "overview" | "talk" | "diff";
 export type Source = {
 	run: () => Run | undefined;
+	runs?: () => Run[];
+	pick?: (topic: string) => void;
 	start: () => Action[];
 	posts: (topic: string) => Promise<Post[]>;
 	diff: (topic: string) => Promise<string>;
@@ -78,7 +80,17 @@ export class SwarmView implements Component {
 		else if (matchesKey(data, "up")) this.scroll -= 1;
 		else if (matchesKey(data, "pageDown") || matchesKey(data, "space")) this.scroll += page;
 		else if (matchesKey(data, "pageUp")) this.scroll -= page;
-		else {
+		else if (/^[1-9]$/.test(data) && this.source.runs && this.source.pick) {
+			const list = this.source.runs().filter((r) => !["applied", "discarded"].includes(r.phase));
+			const target = list[Number(data) - 1];
+			if (target) {
+				this.source.pick(target.topic);
+				this.scroll = 0;
+				this.extra = "";
+				void this.refresh();
+				return;
+			}
+		} else {
 			const hit = choices(this.source.run(), this.source.start()).find((a) => a.enabled && matchesKey(data, a.key as "a"));
 			if (hit?.id === "diff") return this.go("diff");
 			if (hit) this.done(hit);
@@ -145,6 +157,13 @@ export class SwarmView implements Component {
 		const head = [th.bold(run ? run.title : "Swarm")];
 		if (run) {
 			head.push(th.fg("dim", `${run.label}, ${since(run.seconds)}, ${run.topic}`));
+			const active = this.source.runs ? this.source.runs().filter((r) => !["applied", "discarded"].includes(r.phase)) : [];
+			if (active.length > 1) {
+				head.push(active.slice(0, 9).map((r, i) => {
+					const label = `${i + 1} ${oneLine(r.title, 22)}`;
+					return r.topic === run.topic ? th.fg("accent", label) : th.fg("dim", label);
+				}).join("  "));
+			}
 			head.push(this.tabs().map((t) => {
 				const name = { overview: "Overview", talk: "Discussion", diff: "Diff" }[t];
 				return t === this.tab ? th.fg("accent", th.bold(name)) : th.fg("muted", name);
