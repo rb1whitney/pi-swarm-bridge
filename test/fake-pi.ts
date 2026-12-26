@@ -36,15 +36,20 @@ export const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t 
 
 export function load(first: Run[], reply: (args: string[], script: string) => Partial<Answer> | undefined = () => undefined, over: object = {}) {
 	const seen = {
-		runs: first, calls: [] as string[][], comms: [] as string[][], stdins: [] as (string | undefined)[], notes: [] as [string, string][],
-		hold: undefined as Promise<void> | undefined,
-		widgets: [] as (string[] | undefined)[], opened: 0, typed: "", input: "", choice: undefined as string | undefined,
+		runs: first, calls: [] as string[][], comms: [] as string[][], renders: [] as string[][],
+		stdins: [] as (string | undefined)[], notes: [] as [string, string][],
+		widgets: [] as (string[] | undefined)[], opened: 0, typed: "",
+		entries: [] as { type: string; data: any }[],
 	};
 	const core: Core = async (args, _cwd, stdin, script = "swarm") => {
 		if (script === "comm") {
 			seen.comms.push(args);
 			seen.stdins.push(stdin);
 			return { ok: true, out: args.includes("post") ? "007-pi\n" : "[]", err: "", ...reply(args, script) };
+		}
+		if (script === "render") {
+			seen.renders.push(args);
+			return { ok: true, out: "**Swarm Board** (drawn)", err: "", ...reply(args, script) };
 		}
 		seen.calls.push(args);
 		seen.stdins.push(stdin);
@@ -57,7 +62,10 @@ export function load(first: Run[], reply: (args: string[], script: string) => Pa
 	const commands = new Map<string, any>();
 	const tools = new Map<string, any>();
 	const events = new Map<string, any>();
+	const renderers = new Map<string, any>();
 	createExtension(core)({
+		registerEntryRenderer: (type: string, renderer: unknown) => renderers.set(type, renderer),
+		appendEntry: (type: string, data: unknown) => seen.entries.push({ type, data }),
 		registerCommand: (name: string, spec: unknown) => commands.set(name, spec),
 		registerTool: (spec: { name: string }) => tools.set(spec.name, spec),
 		on: (name: string, fn: unknown) => events.set(name, fn),
@@ -67,26 +75,27 @@ export function load(first: Run[], reply: (args: string[], script: string) => Pa
 		ui: {
 			theme, notify: (text: string, kind: string) => seen.notes.push([text, kind]),
 			setWidget: (_k: string, lines: string[] | undefined) => seen.widgets.push(lines),
-			getEditorText: () => seen.typed, setEditorText: (text: string) => { seen.typed = text; }, input: async () => seen.input,
-			custom: async (draw: (...args: unknown[]) => unknown) => {
-				seen.opened += 1;
-				if (seen.hold) {
-					// The screen stays open until the test lets go, as it does while a user reads it.
-					draw({ terminal: { rows: 40 }, requestRender() {} }, theme, {}, () => {});
-					await seen.hold;
-					seen.hold = undefined;
-				}
-				const choice = seen.choice ? [...seen.runs.flatMap((r) => r.actions), ...START].find((a) => a.id === seen.choice) : undefined;
-				seen.choice = undefined;
-				return choice;
-			},
+			getEditorText: () => seen.typed, setEditorText: (text: string) => { seen.typed = text; },
+			custom: async () => { seen.opened += 1; },
 		},
 	} as never;
 	const swarm = async (args: string) => {
 		await commands.get("swarm").handler(args, ctx);
 		return seen.notes.at(-1);
 	};
+	const board = async (args: string) => {
+		await commands.get("swarm-board").handler(args, ctx);
+		return seen.notes.at(-1);
+	};
+	const team = async (args: string) => {
+		await commands.get("swarm-team").handler(args, ctx);
+		return seen.notes.at(-1);
+	};
 	const ran = (name: string) => seen.calls.filter((c) => c[0] === name);
 	const close = () => events.get("session_shutdown")?.({}, ctx);
-	return { seen, ctx, commands, tools, swarm, ran, close };
+	const settle = async () => {
+		for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+	};
+	const printed = (width = 100) => seen.entries.map((e) => renderers.get(e.type)({ data: e.data }, {}, theme).render(width).join("\n")).join("\n");
+	return { seen, ctx, commands, tools, swarm, board, team, ran, close, settle, printed };
 }

@@ -65,8 +65,8 @@ order is lead, builder, reviewer, and the choice is saved for all your repositor
    /swarm solve Splitting 1000 cents between 3 people gives 333 each, so one cent disappears. The shares must add up to the full amount.
    ```
 
-   A line above the prompt shows who is working. `/swarm` opens the full screen, and `esc` closes it. When a plan is
-   ready and you are not typing, the screen opens by itself.
+   A line above the prompt shows who is working. `/swarm-board` prints the board inline; `/swarm-board 1` drills into
+   item `#1`. When a plan is ready you get a notice; nothing opens by itself.
 
 2. Add a detail while they talk. Agents read it on their next turn:
 
@@ -82,11 +82,11 @@ order is lead, builder, reviewer, and the choice is saved for all your repositor
    /swarm change Also raise a ValueError when people is zero or negative, and test it.
    ```
 
-5. Build it: press `b` on the screen, or type `/swarm approve`. The builder works in a separate worktree, your tests run, and another agent reviews the diff.
+5. Build it: type `/swarm approve`. The builder works in a separate worktree, your tests run, and another agent reviews the diff.
 
-6. Check the result: press `d`, or type `/swarm diff`. The review marks each thing you asked for as met or not met.
+6. Check the result: type `/swarm-board 1 diff` or `/swarm diff` to print it inline. The review marks each thing you asked for as met or not met.
 
-7. Keep it: press `a`, or type `/swarm apply`. The change is now in your files but not committed, and the message includes the command to undo it.
+7. Keep it: type `/swarm apply`. The change is now in your files but not committed, and the message includes the command to undo it.
 
 8. Look at it with `git diff`, then commit it yourself:
 
@@ -111,14 +111,15 @@ Then build, check, apply and commit as in workflow 1.
 /swarm solve --no-check Should amounts stay in cents as integers, or move to Decimal? Compare the options and recommend one.
 ```
 
-Read the plan and the discussion, then drop the run: press `x`, or type `/swarm discard`.
+Read the plan and the discussion, then drop the run: type `/swarm discard` twice to confirm.
 
 The answer arrives as a plan to build, even when you ask for no code. Nothing is built unless you approve it.
 
 ## Workflow 4: work on two problems at once
 
-Start a second `/swarm solve` while the first one runs. An open screen stays on the run you are looking at. `/swarm status` lists every run with
-its name, and commands take that name: `/swarm approve <name>`.
+Start a second `/swarm solve` while the first one runs. An open board stays on the run you are looking at. `/swarm status` lists every run with
+its name, and commands take that name: `/swarm approve <name>`. With more than one run that fits, a command without a
+name changes nothing and lists them.
 
 Apply and commit one result before you apply the other. If both changed the same lines, the second one is refused and your
 files stay as they are. Drop it and ask again from your new commit.
@@ -130,13 +131,16 @@ files stay as they are. Drop it and ask again from your new commit.
 repository. With two of them installed, open both in the practice project, start a run in one and approve it in the other.
 Both show the same progress.
 
-## Workflow 6: watch from a browser
+## Workflow 6: inspect threads, diffs, and reply inline
 
 ```text
-/swarm dashboard
+/swarm-board
+/swarm-board 1
+/swarm-board 1 diff
+/swarm-board 1 say also check edge cases
 ```
 
-The page shows every run in this repository, with the same choices. It is served on this machine only.
+Everything prints inline in your scrollback without opening external windows or overlays.
 
 ## Workflow 7: answer before they plan
 
@@ -189,7 +193,7 @@ For the last one, name the check: `--check "terraform fmt -check -recursive && t
 
 ## Clean up
 
-Drop the runs you did not apply: press `x`, or type `/swarm discard`. Then delete the practice project:
+Drop the runs you did not apply: press `x` and then `y`, or type `/swarm discard`. Then delete the practice project:
 
 ```sh
 rm -r ~/swarm-practice

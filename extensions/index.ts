@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { type Action, type Core, oneLine, parseSolve, type Post, type Run, since, type Status, swarm as realCore } from "./core.ts";
-import { SwarmView, type Tab } from "./view.ts";
+import { type Action, type Core, DIRTY, isOver, oneLine, parseSolve, type Post, type Run, since, type Status, swarm as realCore } from "./core.ts";
+import { PRINTED, type Printed, printable, renderPrinted } from "./print.ts";
 
 const POLL_MS = 2000;
 const IDLE_TICKS = 8; // with nobody working, look only every eighth time
@@ -13,18 +13,12 @@ const COMMANDS: Record<string, string> = {
 	change: "change the plan or the result",
 	say: "tell working agents something",
 	answer: "say who should work on it, or answer what the agents asked",
-	retro: "what the team has learned",
-	learn: "keep the lesson the retro suggests",
-	diff: "look at the result",
+	show: "print the plan or the result",
+	diff: "print the result as a diff",
 	apply: "put the result in your files, uncommitted",
-	discard: "drop the run",
+	discard: "drop the run (run twice to confirm)",
 	cancel: "stop working agents",
 	status: "every solve in this repository",
-	team: "[spec|preset|save|use|list|delete|auto|window on|off] manage teams, presets and watch window",
-	capabilities: "the models each agent offers",
-	stats: "how each agent has done so far",
-	doctor: "check the setup",
-	dashboard: "the same view in a browser, on this machine only",
 	help: "this list",
 };
 // How each of the core's actions is run. Text goes over stdin, so nothing in it can act as an option.
@@ -54,6 +48,12 @@ const NO_SWARM = "No swarm. Your request is in the editor; press Enter to give i
 const TOPIC = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const POST_ID = /^\d{3,}-[a-z][a-z0-9_-]{0,31}$/;
 const POST_TYPES = ["reply", "proposal", "ack", "blocker", "done"] as const;
+const BUILDS_FROM_COMMIT = ["solve", "demo", "approve", "approve-parallel", "answer"];
+type Outcome = { ok: boolean; said: string; topic?: string };
+
+const listed = (list: Run[]) => list.slice(0, 9).map((r) => `  ${r.topic}  ${r.label}: ${oneLine(r.title, 60)}`).join("\n");
+const which = (list: Run[], command: string) =>
+	`Which one? Nothing was changed. Add the name, as in /swarm ${command} ${list[0]!.topic}\n${listed(list)}`;
 
 export function createExtension(core: Core = realCore) {
 	return function swarmBridge(pi: ExtensionAPI): void {
@@ -63,18 +63,36 @@ export function createExtension(core: Core = realCore) {
 		let runs: Run[] = [];
 		let starters: Action[] = [];
 		let root = "";
-		let focus = "";
 		let live: ExtensionContext | undefined;
 		let timer: ReturnType<typeof setInterval> | undefined;
 		let ticks = 0;
 		let isPolling = false;
-		let view: SwarmView | undefined;
+		let pendingDiscard = "";
 
-		const current = () => {
-			const pinned = runs.find((r) => r.topic === focus);
-			if (pinned && !["applied", "discarded"].includes(pinned.phase)) return pinned;
-			return runs.find((r) => !["applied", "discarded"].includes(r.phase));
+		/**
+		 * Runs a command without a name could mean. Caller acts only when there is exactly one;
+		 * with several it lists them, so a command never lands on a run the user did not pick.
+		 */
+		const current = (action?: string): Run[] => {
+			if (!action) return runs.filter((r) => !isOver(r));
+			const offering = runs.filter((r) => r.actions.some((a) => a.id === action));
+			const possible = offering.filter((r) => r.actions.some((a) => a.id === action && a.enabled));
+			return possible.length ? possible : offering;
 		};
+
+		pi.registerEntryRenderer<Printed>(PRINTED, (entry, _options, theme) => renderPrinted(entry.data, theme));
+		/** Into the scrollback, where the next message cannot overwrite it; the model does not read these entries. */
+		const emit = (kind: Printed["kind"], text: string) => pi.appendEntry<Printed>(PRINTED, printable(kind, text));
+
+		const render = (ctx: ExtensionContext, args: string[]) =>
+			core([
+				"--cwd", ctx.cwd,
+				"--board-cmd", "/swarm-board",
+				"--swarm-cmd", "/swarm",
+				"--team-cmd", "/swarm-team",
+				"--sender", "human",
+				...args,
+			], ctx.cwd, undefined, "render");
 
 		const widget = (ctx: ExtensionContext) => {
 			if (!ctx.hasUI) return;
@@ -84,7 +102,7 @@ export function createExtension(core: Core = realCore) {
 			const main = run.actions.find((a) => a.primary && a.enabled);
 			ctx.ui.setWidget("swarm", [run.is_running
 				? `${th.fg("accent", "swarm")} ${run.step} ${th.fg("dim", `(${since(run.seconds)})`)}`
-				: `${th.fg("success", `swarm: ${run.label}`)} ${oneLine(run.title, 60)} ${th.fg("dim", `/swarm to open${main ? `, ${main.key} to ${main.label.toLowerCase()}` : ""}`)}`]);
+				: `${th.fg("success", `swarm: ${run.label}`)} ${oneLine(run.title, 60)} ${th.fg("dim", `/swarm-board to inspect${main ? `, /swarm ${main.id}` : ""}`)}`]);
 		};
 
 		const refresh = async (ctx: ExtensionContext): Promise<string | undefined> => {
@@ -99,18 +117,12 @@ export function createExtension(core: Core = realCore) {
 			for (const run of runs) {
 				if (!run.is_running && before.find((b) => b.topic === run.topic)?.is_running) arrived(run, ctx);
 			}
-			await view?.refresh();
 			return undefined;
 		};
 
-		/** Agents finished their part and it is the user's turn. */
+		/** Agents finished their part and it is the user's turn: say so. Nothing opens by itself. */
 		const arrived = (run: Run, ctx: ExtensionContext) => {
-			if (!ctx.hasUI) return;
-			// Never swap the run under the user's fingers: a key meant for one must not reach another.
-			if (!view) focus = run.topic;
-			ctx.ui.notify(`${run.label}: ${oneLine(run.title, 60)}`, run.phase === "failed" ? "warning" : "info");
-			// Open by itself only when that takes nothing away from the user: no turn in progress, nothing typed.
-			if (!view && ctx.mode === "tui" && ctx.isIdle() && ctx.ui.getEditorText() === "") void open(ctx);
+			if (ctx.hasUI) ctx.ui.notify(`${run.label}: ${oneLine(run.title, 60)} (inspect: /swarm-board)`, run.phase === "failed" ? "warning" : "info");
 		};
 
 		const start = (ctx: ExtensionContext) => {
@@ -133,115 +145,128 @@ export function createExtension(core: Core = realCore) {
 			live = undefined;
 		};
 
-		/** Runs one of the core's actions and returns what to tell the user. */
-		const act = async (id: string, text: string, ctx: ExtensionContext, topic = "", flags: string[] = []): Promise<[string, boolean]> => {
+		const warned = (id: string, topic: string | undefined, said: string) =>
+			BUILDS_FROM_COMMIT.includes(id) && runs.find((r) => r.topic === topic)?.dirty_base ? `${said}\n${DIRTY}` : said;
+
+		const act = async (id: string, text: string, ctx: ExtensionContext, topic = "", flags: string[] = []): Promise<Outcome> => {
 			const args = ARGS[id]?.(topic, flags).filter((a) => a !== "");
-			if (!args) return [`There is no ${id} here.`, false];
+			if (!args) return { ok: false, said: `There is no ${id} here.` };
 			const brief = runs.find((r) => r.topic === topic)?.brief;
 			const r = await core(args, ctx.cwd, text || undefined);
-			if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
+			const started = r.ok ? /^topic=(\S+)$/m.exec(r.out)?.[1] : undefined;
 			await refresh(ctx);
-			if (r.ok && r.out.startsWith("No swarm") && brief && ctx.hasUI && !ctx.ui.getEditorText().trim()) {
-				// Filled in, not sent: the user may want to add to it, or pick another model first.
+			if (!r.ok) return { ok: false, said: r.err };
+			if (r.out.startsWith("No swarm")) {
+				if (!brief || !ctx.hasUI || ctx.ui.getEditorText().trim()) return { ok: true, said: r.out.trim() };
 				ctx.ui.setEditorText(brief);
-				return [NO_SWARM, true];
+				return { ok: true, said: NO_SWARM };
 			}
-			if (r.ok && r.out.startsWith("No swarm")) return [r.out.trim(), true];
-			return r.ok ? [SAID[id] ?? (r.out.trim() || "Done."), true] : [r.err, false];
+			const said = SAID[id] ?? (r.out.trim() || "Done.");
+			return { ok: true, said: warned(id, started ?? topic, said), topic: started };
 		};
 
-		/** A slash command names an action; it runs only if the run offers it now, as the screen would. */
-		const command = async (id: string, text: string, ctx: ExtensionContext, named: string, flags: string[] = []): Promise<[string, boolean]> => {
-			const run = named ? runs.find((r) => r.topic === named) : current();
-			if (named && !run) return [`There is no solve named '${named}'. See /swarm status.`, false];
-			const offered = run ? run.actions.find((a) => a.id === id) : starters.find((a) => a.id === id);
-			if (!offered) return [run ? `'${run.topic}' is ${run.label}; ${id} is not possible now.` : "Nothing here yet. Try /swarm demo.", false];
-			if (!offered.enabled) return [`Not now: ${offered.reason}.`, false];
-			if (offered.input && !text) return [`${offered.input} Add it after the command.`, false];
+		const command = async (id: string, text: string, ctx: ExtensionContext, named: string, flags: string[] = []): Promise<Outcome> => {
+			const no = (said: string): Outcome => ({ ok: false, said });
+			let run: Run | undefined;
+			if (!starters.some((a) => a.id === id)) {
+				const found = named ? runs.filter((r) => r.topic === named) : current(id);
+				if (named && !found.length) return no(`There is no solve named '${named}'. See /swarm status.`);
+				if (found.length > 1) return no(which(found, id));
+				run = found[0];
+				if (!run) {
+					if (!runs.length) return no("Nothing here yet. Try /swarm demo.");
+					return no(runs.length === 1 ? `'${runs[0]!.topic}' is ${runs[0]!.label}; ${id} is not possible now.`
+						: `No run here can ${id} now. See /swarm status.`);
+				}
+			}
+			const offered = (run ? run.actions : starters).find((a) => a.id === id);
+			if (!offered) return no(run ? `'${run.topic}' is ${run.label}; ${id} is not possible now.` : "Nothing here yet. Try /swarm demo.");
+			if (!offered.enabled) return no(`Not now: ${offered.reason}.`);
+			if (offered.input && !text) return no(`${offered.input} Add it after the command.`);
+			if (id === "discard" && run) {
+				if (pendingDiscard !== run.topic) {
+					pendingDiscard = run.topic;
+					return { ok: true, said: `Drop '${oneLine(run.title, 40)}' (${run.topic})? Run /swarm discard ${run.topic} again to confirm.` };
+				}
+				pendingDiscard = "";
+			} else {
+				pendingDiscard = "";
+			}
 			return act(id, text, ctx, run?.topic, flags);
 		};
 
-		/** `/swarm change <name> <what>`: the run, when the first word is the name of one. Then the words without it. */
+		const solve = async (ctx: ExtensionContext, text: string): Promise<Outcome> => {
+			pendingDiscard = "";
+			const parsed = parseSolve(text);
+			if (!parsed) return { ok: false, said: SOLVE_USAGE };
+			const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], ctx.cwd, parsed.problem);
+			const topic = r.ok ? /^topic=(\S+)$/m.exec(r.out)?.[1] : undefined;
+			await refresh(ctx);
+			return r.ok ? { ok: true, said: warned("solve", topic, SAID.solve!), topic } : { ok: false, said: r.err };
+		};
+
 		const about = (rest: string) => runs.find((r) => r.topic === /^\S*/.exec(rest)![0])?.topic ?? "";
 		const words = (rest: string) => rest.slice(about(rest).length).trim();
 
-		const open = async (ctx: ExtensionContext, tab: Tab = "overview"): Promise<void> => {
-			if (ctx.mode !== "tui") {
-				const run = current();
-				ctx.ui.notify(run ? `${run.title}\n${run.label}: ${run.is_running ? run.step : (run.summary ?? run.plan ?? run.error ?? "")}` : "Nothing here yet.", "info");
-				return;
-			}
-			// Pin the run on screen: with none picked, "the newest" would change when another one starts or ends.
-			focus = current()?.topic ?? "";
-			const choice = await ctx.ui.custom<Action | undefined>((tui, theme, _keys, done) => {
-				const source = {
-					run: current,
-					runs: () => runs,
-					pick: (topic: string) => { focus = topic; },
-					start: () => starters,
-					posts: async (topic: string) => {
-						const r = await core(["board", topic, "--json"], ctx.cwd);
-						return r.ok ? (JSON.parse(r.out) as Post[]) : [];
-					},
-					diff: async (topic: string) => {
-						const r = await core(["diff", topic], ctx.cwd);
-						return r.ok ? r.out : r.err;
-					},
-				};
-				view = new SwarmView(theme, source, tab, () => Math.floor(tui.terminal.rows * 0.85), () => tui.requestRender(), done);
-				return view;
-			}, { overlay: true, overlayOptions: { width: "80%", minWidth: 60, maxHeight: "90%" } });
-			view = undefined;
-			if (!choice) return;
-			const topic = choice.id === "demo" || choice.id === "solve" ? undefined : current()?.topic;
-			let text = "";
-			if (choice.input) {
-				text = (await ctx.ui.input(choice.input))?.trim() ?? "";
-				if (!text) return open(ctx, tab);
-			}
-			const [said, ok] = await act(choice.id, text, ctx, topic);
-			ctx.ui.notify(said, ok ? "info" : "error");
-			// After an answer the core did not understand, keep choices in sight; otherwise stay closed.
-			if (!ok && choice.id === "answer") return open(ctx);
+		const printRun = async (ctx: ExtensionContext, run: Run) => {
+			const r = await core(["show", run.topic], ctx.cwd);
+			if (!r.ok) return ctx.ui.notify(r.err, "error");
+			const next = run.actions.filter((a) => a.enabled)
+				.map((a) => `  /swarm ${a.id === "approve-parallel" ? "approve --parallel" : a.id} ${run.topic}${a.input ? " <text>" : ""}   ${a.label}`);
+			emit("plan", [
+				`${run.label}: ${oneLine(run.title, 80)} (${run.topic})`,
+				r.out.trim(),
+				...(run.dirty_base ? [DIRTY] : []),
+				...(next.length ? [`Next:\n\n\`\`\`\n${next.join("\n")}\n  /swarm-board ${run.topic}   Read the discussion\n\`\`\``] : []),
+			].join("\n\n"));
 		};
+
+		const reading = (ctx: ExtensionContext, verb: string, named: string, action?: string): Run | undefined => {
+			const found = named ? runs.filter((r) => r.topic === named) : current(action);
+			if (found.length === 1) return found[0];
+			if (found.length > 1) ctx.ui.notify(which(found, verb), "warning");
+			else ctx.ui.notify(named ? `There is no solve named '${named}'. See /swarm status.` : "Nothing here to read yet.", "warning");
+			return undefined;
+		};
+
+		const helpText = () => [
+			...Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(12)} ${d}`),
+			"/swarm-board         show board, thread details, diffs, and inline replies",
+			"/swarm-team          compose team, manage presets, retro lessons, diagnostics",
+		].join("\n");
 
 		pi.registerCommand("swarm", {
 			description: "Have pi, Claude Code, Antigravity and Codex solve a problem together",
-			getArgumentCompletions: (prefix) => {
-				// Offering what is already typed would make Enter accept the suggestion instead of running the command.
-				if (/\s/.test(prefix) || prefix in COMMANDS) return null;
-				const found = Object.entries(COMMANDS).filter(([name]) => name.startsWith(prefix));
-				return found.length ? found.map(([name, description]) => ({ value: `${name} `, label: name, description })) : null;
-			},
 			handler: async (args: string, ctx: ExtensionCommandContext) => {
 				const [, sub = "", raw = ""] = /^(\S*)\s*([\s\S]*)$/.exec(args.trim()) ?? [];
 				const rest = raw.trim();
 				start(ctx);
 				const problem = await refresh(ctx);
 				if (problem) return ctx.ui.notify(problem, "error");
-				const tell = ([text, ok]: [string, boolean]) => ctx.ui.notify(text, ok ? "info" : "error");
+				const tell = (o: Outcome) => ctx.ui.notify(o.said, o.ok ? "info" : "error");
 				const print = async (cmd: string[]) => {
 					const r = await core(cmd, ctx.cwd);
-					ctx.ui.notify(r.out.trim() || r.err, r.ok ? "info" : "warning");
+					if (!r.ok) return ctx.ui.notify(r.out.trim() || r.err, "warning");
+					emit("text", r.out.trim() || r.err || "Done.");
 				};
+				const begun = async (o: Outcome) => {
+					tell(o);
+					const run = o.ok && o.topic ? runs.find((r) => r.topic === o.topic) : undefined;
+					if (run?.phase === "asking") await printRun(ctx, run);
+				};
+				if (sub !== "discard") pendingDiscard = "";
 				switch (sub) {
-					case "":
-						return open(ctx);
-					case "solve": {
-						const parsed = parseSolve(rest);
-						if (!parsed) return ctx.ui.notify(SOLVE_USAGE, "info");
-						const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], ctx.cwd, parsed.problem);
-						if (r.ok) focus = /^topic=(\S+)$/m.exec(r.out)?.[1] ?? focus;
-						await refresh(ctx);
-						// With no team saved, the core first asks who should work on it.
-						if (r.ok && current()?.phase === "asking") return open(ctx);
-						return tell(r.ok ? [SAID.solve!, true] : [r.err, false]);
+					case "": {
+						const found = current();
+						if (found.length === 1) return printRun(ctx, found[0]!);
+						if (found.length > 1) return emit("text", `Which one? Inspect with /swarm-board <#|topic>.\n${listed(found)}`);
+						return emit("text", `Nothing is waiting here. /swarm solve <problem> starts one; /swarm-board shows the board.\n\n${helpText()}`);
 					}
-					case "demo": {
-						const [said, ok] = await command("demo", "", ctx, "");
-						if (ok && current()?.phase === "asking") return open(ctx);
-						return tell([said, ok]);
-					}
+					case "solve":
+						if (!parseSolve(rest)) return ctx.ui.notify(SOLVE_USAGE, "info");
+						return begun(await solve(ctx, rest));
+					case "demo":
+						return begun(await command("demo", "", ctx, ""));
 					case "approve": {
 						const tokens = rest.split(/\s+/).filter(Boolean);
 						const named = tokens.filter((t) => t !== "--parallel").join(" ");
@@ -252,65 +277,98 @@ export function createExtension(core: Core = realCore) {
 						const named = tokens.filter((t) => t !== "--anyway").join(" ");
 						return tell(await command(sub, "", ctx, named, tokens.includes("--anyway") ? ["--anyway"] : []));
 					}
-					case "learn": {
-						const topic = about(rest);
-						const text = words(rest);
-						return tell(await command(sub, "", ctx, topic, text ? [text] : []));
-					}
 					case "cancel": case "discard":
 						return tell(await command(sub, "", ctx, rest));
 					case "change": case "say": case "answer":
 						return tell(await command(sub, words(rest), ctx, about(rest)));
-					case "diff":
-						focus = rest || (runs.find((r) => r.phase === "done")?.topic ?? "");
-						return focus ? open(ctx, "diff") : ctx.ui.notify("Nothing here is finished.", "warning");
-					case "dashboard": {
-						const r = await core(["dashboard", "--background", ...(rest === "--stop" ? ["--stop"] : ["--open"])], ctx.cwd);
-						return ctx.ui.notify(r.ok ? r.out.trim() : r.err, r.ok ? "info" : "error");
+					case "show": {
+						const run = reading(ctx, "show", rest);
+						return run ? printRun(ctx, run) : undefined;
+					}
+					case "diff": {
+						const run = reading(ctx, "diff", rest, "diff");
+						if (!run) return;
+						const r = await core(["diff", run.topic], ctx.cwd);
+						if (!r.ok) return ctx.ui.notify(r.err, "error");
+						return r.out.trim() ? emit("diff", r.out) : ctx.ui.notify(`'${run.topic}' has no changes.`, "info");
 					}
 					case "status":
 						return print(["status", "--host", "pi"]);
-					case "team":
-						return print(["team", "--host", "pi", ...rest.split(/\s+/).filter(Boolean)]);
-					case "capabilities":
-						return print(["capabilities", ...(rest ? [rest] : [])]);
-					case "retro":
-						return print(["retro", "--host", "pi"]);
-					case "stats":
-						return print(["stats", ...["--here", "--demos"].filter((o) => rest.split(/\s+/).includes(o))]);
-					case "doctor":
-						if (rest === "--live") ctx.ui.notify("Giving each agent of the team one tiny turn. This can take a minute or two.", "info");
-						return print(["doctor", "--host", "pi", ...(rest === "--live" ? ["--live"] : [])]);
 					case "help":
-						return ctx.ui.notify(Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(12)} ${d}`).join("\n"), "info");
+						return emit("text", helpText());
 					default:
 						return ctx.ui.notify(`There is no /swarm ${sub}. To have agents solve something: /swarm solve ${sub} ${rest}`.trim(), "warning");
 				}
 			},
 		});
 
-		/** The user's own words on a plain board thread, to everyone on it. A solve hears the user through /swarm say. */
-		const speak = async (ctx: ExtensionContext, topic: string, verb: string, words: string): Promise<[string, "info" | "error"]> => {
-			if (!TOPIC.test(topic)) return [`"${topic}" is not a topic name.`, "error"];
-			if (runs.some((r) => r.topic === topic)) return [`'${topic}' is a solve; tell its agents with /swarm say.`, "error"];
-			const [, id = "", text = ""] = verb === "reply" ? /^(\S+)\s+([\s\S]+)$/.exec(words) ?? [] : ["", "", words];
-			if (verb === "reply" && !POST_ID.test(id)) return ["Say which post: /board <topic> reply <id> <text>", "error"];
-			if (!text) return ["Say what to post: /board <topic> say <text>", "error"];
-			const r = await core(commArgs("post", "--topic", topic, "--from", "human", "--to", "all", "--type", id ? "reply" : "brief",
-				...(id ? ["--reply-to", id] : []), "--body-file", "-"), ctx.cwd, text, "comm");
-			return r.ok ? [`Posted on ${topic}.`, "info"] : [r.err, "error"];
-		};
-
-		pi.registerCommand("board", {
-			description: "Read what the swarm agents wrote, or write on a board topic",
-			handler: async (args, ctx) => {
+		pi.registerCommand("swarm-board", {
+			description: "Render the swarm board, thread details, diffs, and inline replies in scrollback",
+			handler: async (args: string, ctx: ExtensionCommandContext) => {
 				start(ctx);
-				const problem = await refresh(ctx);
-				if (problem) return ctx.ui.notify(problem, "error");
-				const [, topic = "", verb = "", words = ""] = /^(\S*)(?:\s+(say|reply)(?=\s|$))?\s*([\s\S]*)$/.exec(args.trim()) ?? [];
-				if (verb) return ctx.ui.notify(...await speak(ctx, topic, verb, words.trim()));
-				if (topic) focus = topic;
-				return open(ctx, "talk");
+				const trimmed = args.trim();
+				const cmdArgs = ["board"];
+				if (trimmed) {
+					const m = /^(\S+)(?:\s+(\S+)(?:\s+([\s\S]+))?)?$/.exec(trimmed);
+					if (m) {
+						cmdArgs.push(m[1]!);
+						if (m[2]) cmdArgs.push(m[2]);
+						if (m[3]) cmdArgs.push(m[3]);
+					}
+				}
+				const r = await render(ctx, cmdArgs);
+				if (!r.ok) return ctx.ui.notify(r.err, "error");
+				const kind: Printed["kind"] = cmdArgs[2] === "diff" ? "diff" : "plan";
+				emit(kind, r.out.trim() || "Board is empty.");
+			},
+		});
+
+		pi.registerCommand("swarm-team", {
+			description: "Compose swarm team inline, manage presets, retro lessons, and diagnostics",
+			handler: async (args: string, ctx: ExtensionCommandContext) => {
+				start(ctx);
+				const [, verb = "", raw = ""] = /^(\S*)\s*([\s\S]*)$/.exec(args.trim()) ?? [];
+				const rest = raw.trim();
+				const print = async (cmd: string[]) => {
+					const r = await core(cmd, ctx.cwd);
+					if (!r.ok) return ctx.ui.notify(r.out.trim() || r.err, "warning");
+					emit("text", r.out.trim() || r.err || "Done.");
+				};
+				if (verb === "" || verb === "compose") {
+					const [summary, caps] = await Promise.all([render(ctx, ["team"]), core(["capabilities"], ctx.cwd)]);
+					if (!summary.ok) return ctx.ui.notify(summary.err, "error");
+					const body = [
+						summary.out.trim(),
+						...(caps.ok && caps.out.trim() ? ["**Available models:**\n```\n" + caps.out.trim() + "\n```"] : []),
+						"Describe the team you want in plain English (or run `/swarm-team set <lead,build,review>` / `/swarm-team use <preset>`).",
+					].join("\n\n");
+					emit("plan", body);
+					return;
+				}
+				switch (verb) {
+					case "set":
+						if (!rest) return ctx.ui.notify("Usage: /swarm-team set <lead,builder[,reviewer]>", "warning");
+						return print(["team", "--host", "pi", rest]);
+					case "use": case "save": case "delete": case "list": case "auto":
+						return print(["team", "--host", "pi", verb, ...rest.split(/\s+/).filter(Boolean)]);
+					case "retro":
+						return print(["retro", "--host", "pi"]);
+					case "learn": {
+						const problem = await refresh(ctx);
+						if (problem) return ctx.ui.notify(problem, "error");
+						const o = await command("learn", "", ctx, about(rest), words(rest) ? [words(rest)] : []);
+						return ctx.ui.notify(o.said, o.ok ? "info" : "error");
+					}
+					case "capabilities":
+						return print(["capabilities", ...(rest ? [rest] : [])]);
+					case "stats":
+						return print(["stats", ...["--here", "--demos"].filter((o) => rest.split(/\s+/).includes(o))]);
+					case "doctor":
+						if (rest === "--live") ctx.ui.notify("Giving each agent of the team one tiny turn. This can take a minute or two.", "info");
+						return print(["doctor", "--host", "pi", ...(rest === "--live" ? ["--live"] : [])]);
+					default:
+						return print(["team", "--host", "pi", verb, ...rest.split(/\s+/).filter(Boolean)]);
+				}
 			},
 		});
 
@@ -326,7 +384,12 @@ export function createExtension(core: Core = realCore) {
 				topic: Type.Optional(Type.String({ description: "Name of the solve; needed for show" })),
 			}),
 			async execute(_id, params, _signal, _update, ctx) {
-				const topic = params.what === "capabilities" || params.what === "stats" ? undefined : params.topic ?? (params.what === "show" ? current()?.topic : undefined);
+				let topic = params.what === "capabilities" || params.what === "stats" ? undefined : params.topic;
+				if (!topic && params.what === "show") {
+					const found = current();
+					if (found.length > 1) throw new Error(`Which one? Give the topic.\n${listed(found)}`);
+					topic = found[0]?.topic;
+				}
 				if (topic?.startsWith("-")) throw new Error("not a topic name");
 				const r = await core([params.what, ...(topic ? [topic] : [])], ctx.cwd);
 				if (!r.ok) throw new Error(r.err);
@@ -342,11 +405,9 @@ export function createExtension(core: Core = realCore) {
 				const problem = await refresh(ctx);
 				if (problem) throw new Error(problem);
 			}
-			// A solve hears the user through /swarm say; a model post there would speak where only the user should.
 			if (runs.some((r) => r.topic === topic)) throw new Error(`'${topic}' is a solve; only the user adds to it, with /swarm say.`);
 		};
 
-		// Taking part in a plain board thread, under pi's own name. Solves stay the user's to start and steer.
 		pi.registerTool({
 			name: "swarm_post",
 			label: "Board post",

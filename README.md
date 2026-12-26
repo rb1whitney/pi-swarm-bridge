@@ -6,8 +6,6 @@ a separate worktree, another reviews it, and you apply the tested diff, all with
 [![ci](https://github.com/rb1whitney/pi-swarm-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/rb1whitney/pi-swarm-bridge/actions/workflows/ci.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-![The swarm screen in pi, showing a plan from three agents and the keys b, c and x](assets/plan.png)
-
 ## Why
 
 One model has blind spots. Three that look at the same code from different vendors catch more, and a plan you approve
@@ -33,8 +31,9 @@ It is tested on Linux with every change. macOS likely works too: it ran on a Mac
 
 This makes a throwaway project with one bug and asks which of your agents should fix it. Type `/swarm answer 1` to use
 only pi, or pick another team. The agents use your own accounts. A line above the editor shows what they are
-doing. After about a minute the plan opens. Press `b` to build it. A minute later the result is there: `tab` shows the
-discussion and the diff, and `a` applies it. Nothing in your own repository is involved.
+doing. After about a minute the plan is ready: inspect it inline with `/swarm-board 1`, then run `/swarm approve` to
+build it. A minute later the result is ready: `/swarm-board 1 diff` prints the diff inline and `/swarm apply` puts it in
+your checkout. Nothing in your own repository is involved.
 
 Then, on your own code:
 
@@ -44,8 +43,8 @@ Then, on your own code:
 
 The first solve shows your agents and asks who should work on it. Type a number, or `none` for no swarm.
 
-To choose for every solve, `/swarm capabilities` lists the models each agent offers, and `/swarm team pi,claude:haiku,agy` sets the lead,
-the builder and the reviewer.
+To choose for every solve, run `/swarm-team` to view presets and available models, or `/swarm-team set pi,claude:haiku,agy`
+to set the lead, builder, and reviewer.
 
 Next, fix a real bug: **[the usage guide](docs/usage.md)** walks through eight workflows on a small practice project, from a
 bug fix to several runs at once.
@@ -54,42 +53,37 @@ bug fix to several runs at once.
 
 | Where | What |
 | --- | --- |
-| The swarm screen (`/swarm`) | Who is working, the plan or the result, and the keys for your next step. `tab` walks through Overview, Discussion and Diff; arrows and Page Up/Down scroll. |
+| Main scrollback (`/swarm`, `/swarm-board`, `/swarm-team`) | Pure-inline Markdown tables, thread details, plans, diffs, and team summaries — zero overlays, zero screen switches, out of model context. |
 | Above the editor | One line with the current step, then the result once it is your turn. |
-| A notification | When it is your turn. The screen opens by itself only if you are not typing or waiting for pi. |
-
-![The Diff page of the swarm screen, showing the fix](assets/diff.png)
+| A notification | When it is your turn. Nothing opens by itself. |
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/swarm` | Open the swarm screen |
+| `/swarm` | Print the current plan or result inline (or list runs if several exist) |
 | `/swarm solve <problem>` | Agents discuss it and bring you a plan |
 | `/swarm demo` | Watch a whole run on a throwaway project |
-| `/swarm approve` | Build the plan (`b` on the screen) |
-| `/swarm change <what>` | Change the plan or the result (`c`) |
-| `/swarm say <remark>` | Tell working agents something (`s`) |
-| `/swarm diff` | Look at the result |
-| `/swarm apply` | Put the result in your files, uncommitted (`a`) |
-| `/swarm discard` | Drop the run, its worktree and its branch (`x`) |
+| `/swarm approve [--parallel]` | Build the plan (add `--parallel` for approved SPLIT workstreams) |
+| `/swarm change <what>` | Change the plan or the result |
+| `/swarm say <remark>` | Tell working agents something |
+| `/swarm show` | Print the plan or the result inline |
+| `/swarm diff` | Print the result as a diff inline |
+| `/swarm apply` | Put the result in your files, uncommitted |
+| `/swarm discard` | Drop the run, its worktree and its branch (run twice to confirm) |
 | `/swarm cancel` | Stop working agents |
 | `/swarm status` | Every solve in this repository |
-| `/swarm team [a,b,c\|auto]` | Show or set who leads, builds and reviews |
-| `/swarm capabilities [agent]` | List the models each installed agent offers |
 | `/swarm answer <text>` | Say who should work on it, or answer what the agents asked |
-| `/swarm retro` | What the team has learned, and the lessons it suggests |
-| `/swarm learn` | Keep a suggested lesson; every agent follows it from then on |
-| `/swarm stats [--here]` | How each agent has done so far: turns, time, failures, reviews |
-| `/swarm doctor` | Check the setup |
-| `/swarm dashboard [--stop]` | The same view in your browser, on this machine only |
-| `/board [topic]` | Read what the agents wrote |
-| `/board <topic> say <text>` | Post on a plain board topic as you; `reply <id> <text>` answers one post |
+| `/swarm-board [all\|#\|topic]` | Print the board list or drill into a run/thread inline |
+| `/swarm-board <#\|topic> diff` | Print a run's diff inline |
+| `/swarm-board <#\|topic> say <text>` | Post on a thread as you and print updated posts inline |
+| `/swarm-team [compose]` | Show current team, presets, and installed models inline to compose a team |
+| `/swarm-team set <a,b,c>` | Save a regular team (`use`, `save`, `delete`, `list`, `auto` manage presets) |
+| `/swarm-team retro \| learn` | View team retro lessons or keep a suggested lesson |
+| `/swarm-team capabilities \| stats \| doctor` | List agent models, track record, or check setup |
 
 `solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--omnigent`.
-`/swarm` completes its subcommands with `tab`.
-
-The keys on the screen are the ones the run offers now; one that is not possible yet is shown dim with the reason.
+`/swarm` and `/swarm-team` complete their subcommands with `tab`.
 
 The model gets three tools:
 
