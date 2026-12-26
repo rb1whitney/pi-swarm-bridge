@@ -33,12 +33,14 @@ export type Run = {
 	actions: Action[];
 	requirements: { met: boolean; text: string }[];
 	brief: string | null;
+	dirty_base?: boolean | null;
 };
 export type Status = { root: string; start: Action[]; runs: Run[] };
 export type Post = { id: string; ts: string; from: string; to: string[]; type: string; body: string };
+export type Topic = { topic: string; is_run: boolean; posts: number; untrusted: number };
 export type Answer = { ok: boolean; out: string; err: string };
-/** Runs core/swarm.py (or the board itself, core/comm.py) with these arguments. Tests put a fake in its place. */
-export type Core = (args: string[], cwd: string, stdin?: string, script?: "swarm" | "comm") => Promise<Answer>;
+/** Runs core/swarm.py, core/comm.py, or core/render.py with these arguments. Tests put a fake in its place. */
+export type Core = (args: string[], cwd: string, stdin?: string, script?: "swarm" | "comm" | "render") => Promise<Answer>;
 
 export const swarm: Core = (args, cwd, stdin, script = "swarm") =>
 	new Promise((resolve) => {
@@ -56,6 +58,13 @@ export const swarm: Core = (args, cwd, stdin, script = "swarm") =>
 		child.stdin?.on("error", () => {});
 		child.stdin?.end(stdin ?? "");
 	});
+
+export const DIRTY = "Warning: you have uncommitted changes. They are not part of this run; the agents build from your last commit.";
+
+/** Applied or discarded: nothing left to do with it but read. */
+export function isOver(run: Run): boolean {
+	return run.phase === "applied" || run.phase === "discarded";
+}
 
 /** Agent text, safe to draw: line breaks stay, escape sequences go. */
 export function clean(text: string): string {

@@ -33,24 +33,17 @@
   ],
   "files": [
     "extensions",
-    "skills",
     "core/*.py",
     "core/*.json",
     "core/*.md",
     "docs",
-    "assets",
     "CHANGELOG.md",
-    "SECURITY.md",
-    "core/web"
+    "SECURITY.md"
   ],
   "pi": {
     "extensions": [
       "./extensions/index.ts"
-    ],
-    "skills": [
-      "./skills"
-    ],
-    "image": "https://raw.githubusercontent.com/rb1whitney/pi-swarm-bridge/main/assets/plan.png"
+    ]
   },
   "scripts": {
     "typecheck": "tsc -p .",

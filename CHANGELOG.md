@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Everything prints pure inline in scrollback via `core/render.py` and `extensions/print.ts` (out of model context).
+  The fullscreen overlay (`extensions/view.ts`), `watch` terminal view, and local web `dashboard` have been removed.
+- `/board` is now `/swarm-board` (list, `<#|topic>`, `diff`, `say <msg>`, `all`). Team, preset, retro, lesson, model,
+  stats, and doctor commands moved to `/swarm-team`.
+- `/swarm discard` requires running the command twice to confirm.
+- A command without a name no longer picks the newest run when several fit.
+- Starting work with uncommitted changes warns that they are not part of the run.
 - The first solve shows your agents and their models, offers a few ways to start and asks who should work on it, before
   any agent starts. It used to include every agent that was installed. `none` means no swarm. `stats` compares teams.
 - `demo` always asks who should work on it, and starts with teams led by the agent you are in, whatever team is saved.

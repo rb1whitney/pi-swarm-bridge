@@ -115,24 +115,14 @@ with its verdict and the test result. `/swarm stats` adds them up for all reposi
 machine, and it cannot tell what a turn cost, because the agents do not say. An agent that has done few runs has no record
 worth comparing yet, and the output says that too.
 
-## The live view
+## Inline board renderer
 
-`python3 -B core/swarm.py watch` is the same screen in any terminal: the runs here, what the agents are doing, the plan,
-the checklist, the discussion and the diff, and a key for each thing you can do now. It updates by itself, sends a
-desktop notice when a run needs you, and acts only through swarm.py. With `--window` it opens beside your agent, in a
-tmux split or a new terminal window, and returns at once. This is how Antigravity, which cannot draw a screen of its
-own for a plugin, gets the same view as the Claude pane and the pi screen.
+`python3 -B core/render.py` formats the board list, indexed thread details, diffs, inline replies, and team summaries as
+clean Markdown rendered into pi's scrollback via `extensions/print.ts` (out of model context). Antigravity, Claude Code,
+and pi all call the same renderer, so all three harnesses show the same view with zero external windows or overlays.
 
-## The dashboard
-
-`python3 -B core/swarm.py dashboard` serves one web page for this repository: every solve with its plan, checklist,
-diff and discussion, every plain board topic, and buttons for what can be done now. Claude Code, pi and Antigravity
-open it with their own dashboard command. It is the same view, so you can start in one tool and finish in a browser.
-
-The buttons are not the page's own idea. Each run reports what is possible now, such as `approve` with key `b` or `apply`
-with key `a`, and why something is not possible yet. The page, the Claude pane, the pi screen and the Antigravity
-commands all draw that one list, so they cannot drift apart, and the server refuses any action the run does not offer
-at that moment.
+Each run reports what is possible now, such as `approve` or `apply`, and why something is not possible yet. Every
+harness draws that same action list from `core/swarm.py`, so they cannot drift apart.
 
 ## Plain board topics
 
