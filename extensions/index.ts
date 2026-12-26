@@ -176,6 +176,8 @@ export function createExtension(core: Core = realCore) {
 			const choice = await ctx.ui.custom<Action | undefined>((tui, theme, _keys, done) => {
 				const source = {
 					run: current,
+					runs: () => runs,
+					pick: (topic: string) => { focus = topic; },
 					start: () => starters,
 					posts: async (topic: string) => {
 						const r = await core(["board", topic, "--json"], ctx.cwd);
