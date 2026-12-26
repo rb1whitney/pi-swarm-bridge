@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import type { Action, Answer, Core, Run } from "../extensions/core.ts";
+import type { Action, Answer, Core, FindProject, Run } from "../extensions/core.ts";
 import { createExtension } from "../extensions/index.ts";
 
 const CORE = fileURLToPath(new URL("../core", import.meta.url));
@@ -34,14 +34,14 @@ export const FAILED: Run = { ...PLANNED, phase: "cancelled", label: "cancelled",
 
 export const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } as never;
 
-export function load(first: Run[], reply: (args: string[], script: string) => Partial<Answer> | undefined = () => undefined, over: object = {}) {
+export function load(first: Run[], reply: (args: string[], script: string) => Partial<Answer> | undefined = () => undefined, over: object = {}, find?: FindProject) {
 	const seen = {
-		runs: first, calls: [] as string[][], comms: [] as string[][], renders: [] as string[][],
+		runs: first, calls: [] as string[][], cwds: [] as string[], comms: [] as string[][], renders: [] as string[][],
 		stdins: [] as (string | undefined)[], notes: [] as [string, string][],
 		widgets: [] as (string[] | undefined)[], opened: 0, typed: "",
 		entries: [] as { type: string; data: any }[],
 	};
-	const core: Core = async (args, _cwd, stdin, script = "swarm") => {
+	const core: Core = async (args, cwd, stdin, script = "swarm") => {
 		if (script === "comm") {
 			seen.comms.push(args);
 			seen.stdins.push(stdin);
@@ -52,6 +52,7 @@ export function load(first: Run[], reply: (args: string[], script: string) => Pa
 			return { ok: true, out: "**Swarm Board** (drawn)", err: "", ...reply(args, script) };
 		}
 		seen.calls.push(args);
+		seen.cwds.push(cwd);
 		seen.stdins.push(stdin);
 		let out = "";
 		if (args[0] === "status") out = args.includes("--json") ? JSON.stringify({ root: "/r", start: START, runs: seen.runs }) : "status text";
@@ -63,7 +64,7 @@ export function load(first: Run[], reply: (args: string[], script: string) => Pa
 	const tools = new Map<string, any>();
 	const events = new Map<string, any>();
 	const renderers = new Map<string, any>();
-	createExtension(core)({
+	createExtension(core, find)({
 		registerEntryRenderer: (type: string, renderer: unknown) => renderers.set(type, renderer),
 		appendEntry: (type: string, data: unknown) => seen.entries.push({ type, data }),
 		registerCommand: (name: string, spec: unknown) => commands.set(name, spec),

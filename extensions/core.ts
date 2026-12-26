@@ -1,5 +1,8 @@
 // Everything the extension knows about solves comes from core/swarm.py, which also works on its own.
 import { execFile } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { resolve as absolute } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Something the user can do now. The core decides; this extension only draws it. */
@@ -59,6 +62,27 @@ export const swarm: Core = (args, cwd, stdin, script = "swarm") =>
 		child.stdin?.end(stdin ?? "");
 	});
 
+/** The repository a folder belongs to, or in one line why agents could not work there. */
+export type Place = { ok: true; project: string } | { ok: false; why: string };
+export type FindProject = (folder: string, cwd: string) => Promise<Place>;
+
+export const findProject: FindProject = async (folder, cwd) => {
+	let path = absolute(cwd, folder.replace(/^~(?=\/|$)/, homedir()));
+	try {
+		path = realpathSync(path);
+		if (!statSync(path).isDirectory()) return { ok: false, why: `${path} is not a folder.` };
+	} catch {
+		return { ok: false, why: `There is no folder ${path}.` };
+	}
+	const git = (...args: string[]) => new Promise<string | undefined>((done) => {
+		execFile("git", ["-C", path, ...args], { timeout: 10_000 }, (error, out) => done(error ? undefined : out.trim()));
+	});
+	const project = await git("rev-parse", "--show-toplevel");
+	if (!project) return { ok: false, why: `${path} is not in a git repository.` };
+	if (!(await git("rev-parse", "--verify", "HEAD"))) return { ok: false, why: `${project} is a git repository without a commit.` };
+	return { ok: true, project };
+};
+
 export const DIRTY = "Warning: you have uncommitted changes. They are not part of this run; the agents build from your last commit.";
 
 /** Applied or discarded: nothing left to do with it but read. */
@@ -86,10 +110,27 @@ export function parseSolve(text: string): { options: string[]; problem: string }
 	const options: string[] = [];
 	let problem = text.trim();
 	for (;;) {
-		const m = /^--(omnigent|no-check|(check|team|topic)\s+(?:"([^"]*)"|(\S+)))(?:\s+|$)/.exec(problem);
+		const m = /^--(omnigent|no-check|(check|team|topic|repo)\s+(?:"([^"]*)"|(\S+)))(?:\s+|$)/.exec(problem);
 		if (!m) break;
 		options.push(...(m[2] ? [`--${m[2]}`, m[3] ?? m[4] ?? ""] : [`--${m[1]}`]));
 		problem = problem.slice(m[0].length);
 	}
 	return problem && !problem.startsWith("--") ? { options, problem } : undefined;
+}
+
+/** `--in <folder>` in front of a command or a problem, also after `solve`. */
+export function splitFolder(text: string): { folder: string; text: string } | undefined {
+	const m = /^(solve\s+)?--in(?:\s+(?:"([^"]*)"|(\S+)))?(?:\s+([\s\S]*))?$/.exec(text);
+	return m ? { folder: m[2] ?? m[3] ?? "", text: m[4] ? `${m[1] ?? ""}${m[4]}` : "" } : undefined;
+}
+
+/** One letter wrong, missing, extra, or two swapped. */
+export function isTypo(word: string, command: string): boolean {
+	if (command.length < 4 || Math.abs(word.length - command.length) > 1) return false;
+	let i = 0;
+	while (i < word.length && word[i] === command[i]) i += 1;
+	const a = word.slice(i);
+	const b = command.slice(i);
+	return a.slice(1) === b.slice(1) || a.slice(1) === b || a === b.slice(1)
+		|| (a[0] === b[1] && a[1] === b[0] && a.slice(2) === b.slice(2));
 }
