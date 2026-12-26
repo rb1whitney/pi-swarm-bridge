@@ -1,12 +1,15 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-import { type Action, type Core, DIRTY, isOver, oneLine, parseSolve, type Post, type Run, since, type Status, swarm as realCore } from "./core.ts";
+import { type Action, type Core, DIRTY, type FindProject, findProject, isOver, isTypo, oneLine, parseSolve, type Post, type Run, since, splitFolder, type Status, swarm as realCore } from "./core.ts";
 import { PRINTED, type Printed, printable, renderPrinted } from "./print.ts";
 
 const POLL_MS = 2000;
 const IDLE_TICKS = 8; // with nobody working, look only every eighth time
 const COMMANDS: Record<string, string> = {
+	"<problem>": "agents discuss it and bring you a plan (same as solve <problem>)",
+	"--in <folder>": "work in another project from here on; add a problem to start there",
+	"--repo <folder>": "before a problem, once per repository: one solve across all of them",
 	solve: "agents discuss a problem and bring you a plan",
 	demo: "see it work on a throwaway project",
 	approve: "build the plan; [--parallel] for approved SPLIT workstreams",
@@ -21,6 +24,8 @@ const COMMANDS: Record<string, string> = {
 	status: "every solve in this repository",
 	help: "this list",
 };
+// Subcommands that live under /swarm-team.
+const MOVED = ["team", "retro", "learn", "capabilities", "doctor", "stats"];
 // How each of the core's actions is run. Text goes over stdin, so nothing in it can act as an option.
 const ARGS: Record<string, (topic: string, flags: string[]) => string[]> = {
 	demo: () => ["demo", "--background", "--host", "pi"],
@@ -55,7 +60,7 @@ const listed = (list: Run[]) => list.slice(0, 9).map((r) => `  ${r.topic}  ${r.l
 const which = (list: Run[], command: string) =>
 	`Which one? Nothing was changed. Add the name, as in /swarm ${command} ${list[0]!.topic}\n${listed(list)}`;
 
-export function createExtension(core: Core = realCore) {
+export function createExtension(core: Core = realCore, find: FindProject = findProject) {
 	return function swarmBridge(pi: ExtensionAPI): void {
 		// Agents that a solve starts load this extension too; there it would only get in the way.
 		if (process.env.SWARM_TURN) return;
@@ -68,6 +73,23 @@ export function createExtension(core: Core = realCore) {
 		let ticks = 0;
 		let isPolling = false;
 		let pendingDiscard = "";
+		let chosen = { from: "", project: "" }; // set with --in, for the folder pi was started in
+		let held = ""; // a problem that could not start here, kept until the user names a project
+
+		const at = (ctx: ExtensionContext) => (chosen.project && chosen.from === ctx.cwd ? chosen.project : ctx.cwd);
+
+		/** Points every command at another project. Returns why it could not. */
+		const workIn = async (ctx: ExtensionContext, folder: string): Promise<string | undefined> => {
+			const place = await find(folder, at(ctx));
+			if (!place.ok) return place.why;
+			if (place.project === at(ctx)) return undefined;
+			// Announcements are read from one board, so leaving it would lose them.
+			await refresh(ctx);
+			if (runs.some((r) => r.is_running)) return `Agents are still working in ${at(ctx)}. Wait for them, or cancel them, before you change project.`;
+			chosen = { from: ctx.cwd, project: place.project };
+			pendingDiscard = "";
+			return undefined;
+		};
 
 		/**
 		 * Runs a command without a name could mean. Caller acts only when there is exactly one;
@@ -86,13 +108,13 @@ export function createExtension(core: Core = realCore) {
 
 		const render = (ctx: ExtensionContext, args: string[]) =>
 			core([
-				"--cwd", ctx.cwd,
+				"--cwd", at(ctx),
 				"--board-cmd", "/swarm-board",
 				"--swarm-cmd", "/swarm",
 				"--team-cmd", "/swarm-team",
 				"--sender", "human",
 				...args,
-			], ctx.cwd, undefined, "render");
+			], at(ctx), undefined, "render");
 
 		const widget = (ctx: ExtensionContext) => {
 			if (!ctx.hasUI) return;
@@ -106,7 +128,7 @@ export function createExtension(core: Core = realCore) {
 		};
 
 		const refresh = async (ctx: ExtensionContext): Promise<string | undefined> => {
-			const r = await core(["status", "--json"], ctx.cwd);
+			const r = await core(["status", "--json"], at(ctx));
 			if (!r.ok) return r.err;
 			const before = runs;
 			const status = JSON.parse(r.out) as Status;
@@ -152,7 +174,7 @@ export function createExtension(core: Core = realCore) {
 			const args = ARGS[id]?.(topic, flags).filter((a) => a !== "");
 			if (!args) return { ok: false, said: `There is no ${id} here.` };
 			const brief = runs.find((r) => r.topic === topic)?.brief;
-			const r = await core(args, ctx.cwd, text || undefined);
+			const r = await core(args, at(ctx), text || undefined);
 			const started = r.ok ? /^topic=(\S+)$/m.exec(r.out)?.[1] : undefined;
 			await refresh(ctx);
 			if (!r.ok) return { ok: false, said: r.err };
@@ -199,17 +221,27 @@ export function createExtension(core: Core = realCore) {
 			pendingDiscard = "";
 			const parsed = parseSolve(text);
 			if (!parsed) return { ok: false, said: SOLVE_USAGE };
-			const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], ctx.cwd, parsed.problem);
+			const r = await core(["solve", "--background", "--host", "pi", ...parsed.options, "-"], at(ctx), parsed.problem);
 			const topic = r.ok ? /^topic=(\S+)$/m.exec(r.out)?.[1] : undefined;
 			await refresh(ctx);
-			return r.ok ? { ok: true, said: warned("solve", topic, SAID.solve!), topic } : { ok: false, said: r.err };
+			if (r.ok) {
+				held = "";
+				return { ok: true, said: warned("solve", topic, SAID.solve!), topic };
+			}
+			// With --repo the core names the repository at fault, whatever folder this is.
+			if (parsed.options.includes("--repo")) return { ok: false, said: r.err };
+			// Only a folder agents cannot work in is worth asking about; any other reason stands as it is.
+			const place = await find(at(ctx), at(ctx));
+			if (place.ok) return { ok: false, said: r.err };
+			held = text.trim();
+			return { ok: false, said: `${place.why} Agents need a project to work in.\nYour request is kept. Name the project and it starts there: /swarm --in <folder>` };
 		};
 
 		const about = (rest: string) => runs.find((r) => r.topic === /^\S*/.exec(rest)![0])?.topic ?? "";
 		const words = (rest: string) => rest.slice(about(rest).length).trim();
 
 		const printRun = async (ctx: ExtensionContext, run: Run) => {
-			const r = await core(["show", run.topic], ctx.cwd);
+			const r = await core(["show", run.topic], at(ctx));
 			if (!r.ok) return ctx.ui.notify(r.err, "error");
 			const next = run.actions.filter((a) => a.enabled)
 				.map((a) => `  /swarm ${a.id === "approve-parallel" ? "approve --parallel" : a.id} ${run.topic}${a.input ? " <text>" : ""}   ${a.label}`);
@@ -230,22 +262,32 @@ export function createExtension(core: Core = realCore) {
 		};
 
 		const helpText = () => [
-			...Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(12)} ${d}`),
-			"/swarm-board         show board, thread details, diffs, and inline replies",
-			"/swarm-team          compose team, manage presets, retro lessons, diagnostics",
+			...Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(16)} ${d}`),
+			"/swarm-board             show board, thread details, diffs, and inline replies",
+			"/swarm-team              compose team, manage presets, retro lessons, diagnostics",
 		].join("\n");
 
 		pi.registerCommand("swarm", {
 			description: "Have pi, Claude Code, Antigravity and Codex solve a problem together",
 			handler: async (args: string, ctx: ExtensionCommandContext) => {
-				const [, sub = "", raw = ""] = /^(\S*)\s*([\s\S]*)$/.exec(args.trim()) ?? [];
-				const rest = raw.trim();
+				let typed = args.trim();
 				start(ctx);
+				const folder = splitFolder(typed);
+				if (folder) {
+					if (!folder.folder) return ctx.ui.notify(`Now working in ${at(ctx)}. To change that: /swarm --in <folder>`, "info");
+					const wrong = await workIn(ctx, folder.folder);
+					if (wrong) return ctx.ui.notify(wrong, "warning");
+					typed = folder.text || (held && `solve ${held}`);
+					held = ""; // starting it, or asking for something else: either way it must not start again later
+					ctx.ui.notify(`Working in ${at(ctx)}.${typed ? "" : " Describe a problem with /swarm <problem>."}`, "info");
+				}
+				const [, sub = "", raw = ""] = /^(\S*)\s*([\s\S]*)$/.exec(typed) ?? [];
+				const rest = raw.trim();
 				const problem = await refresh(ctx);
 				if (problem) return ctx.ui.notify(problem, "error");
 				const tell = (o: Outcome) => ctx.ui.notify(o.said, o.ok ? "info" : "error");
 				const print = async (cmd: string[]) => {
-					const r = await core(cmd, ctx.cwd);
+					const r = await core(cmd, at(ctx));
 					if (!r.ok) return ctx.ui.notify(r.out.trim() || r.err, "warning");
 					emit("text", r.out.trim() || r.err || "Done.");
 				};
@@ -255,12 +297,13 @@ export function createExtension(core: Core = realCore) {
 					if (run?.phase === "asking") await printRun(ctx, run);
 				};
 				if (sub !== "discard") pendingDiscard = "";
+				if (folder && !typed) return;
 				switch (sub) {
 					case "": {
 						const found = current();
 						if (found.length === 1) return printRun(ctx, found[0]!);
 						if (found.length > 1) return emit("text", `Which one? Inspect with /swarm-board <#|topic>.\n${listed(found)}`);
-						return emit("text", `Nothing is waiting here. /swarm solve <problem> starts one; /swarm-board shows the board.\n\n${helpText()}`);
+						return emit("text", `Nothing is waiting here. /swarm <problem> starts one; /swarm-board shows the board.\n\n${helpText()}`);
 					}
 					case "solve":
 						if (!parseSolve(rest)) return ctx.ui.notify(SOLVE_USAGE, "info");
@@ -280,6 +323,9 @@ export function createExtension(core: Core = realCore) {
 					case "cancel": case "discard":
 						return tell(await command(sub, "", ctx, rest));
 					case "change": case "say": case "answer":
+						if (!runs.length && rest) {
+							return ctx.ui.notify(`There is no solve here to ${sub} yet. If this is a new problem: /swarm solve ${sub} ${rest}`, "warning");
+						}
 						return tell(await command(sub, words(rest), ctx, about(rest)));
 					case "show": {
 						const run = reading(ctx, "show", rest);
@@ -288,7 +334,7 @@ export function createExtension(core: Core = realCore) {
 					case "diff": {
 						const run = reading(ctx, "diff", rest, "diff");
 						if (!run) return;
-						const r = await core(["diff", run.topic], ctx.cwd);
+						const r = await core(["diff", run.topic], at(ctx));
 						if (!r.ok) return ctx.ui.notify(r.err, "error");
 						return r.out.trim() ? emit("diff", r.out) : ctx.ui.notify(`'${run.topic}' has no changes.`, "info");
 					}
@@ -296,8 +342,16 @@ export function createExtension(core: Core = realCore) {
 						return print(["status", "--host", "pi"]);
 					case "help":
 						return emit("text", helpText());
-					default:
-						return ctx.ui.notify(`There is no /swarm ${sub}. To have agents solve something: /swarm solve ${sub} ${rest}`.trim(), "warning");
+					default: {
+						if (MOVED.includes(sub)) return ctx.ui.notify(`/swarm ${sub} is now /swarm-team${sub === "team" ? "" : ` ${sub}`}${rest ? ` ${rest}` : ""}`, "warning");
+						// Starting agents costs money, so a slip in a command or a stray word asks first.
+						const meant = Object.keys(COMMANDS).find((c) => isTypo(sub.toLowerCase(), c));
+						const asProblem = `To have agents solve it as a problem: /swarm solve ${typed}`;
+						if (meant) return ctx.ui.notify(`Did you mean /swarm ${`${meant} ${rest}`.trim()}?\n${asProblem}`, "warning");
+						if (!rest) return ctx.ui.notify(`There is no command '${sub}'. ${asProblem}\nAll commands: /swarm help`, "warning");
+						if (!parseSolve(typed)) return ctx.ui.notify(SOLVE_USAGE, "info");
+						return begun(await solve(ctx, typed));
+					}
 				}
 			},
 		});
@@ -330,12 +384,12 @@ export function createExtension(core: Core = realCore) {
 				const [, verb = "", raw = ""] = /^(\S*)\s*([\s\S]*)$/.exec(args.trim()) ?? [];
 				const rest = raw.trim();
 				const print = async (cmd: string[]) => {
-					const r = await core(cmd, ctx.cwd);
+					const r = await core(cmd, at(ctx));
 					if (!r.ok) return ctx.ui.notify(r.out.trim() || r.err, "warning");
 					emit("text", r.out.trim() || r.err || "Done.");
 				};
 				if (verb === "" || verb === "compose") {
-					const [summary, caps] = await Promise.all([render(ctx, ["team"]), core(["capabilities"], ctx.cwd)]);
+					const [summary, caps] = await Promise.all([render(ctx, ["team"]), core(["capabilities"], at(ctx))]);
 					if (!summary.ok) return ctx.ui.notify(summary.err, "error");
 					const body = [
 						summary.out.trim(),
@@ -391,7 +445,7 @@ export function createExtension(core: Core = realCore) {
 					topic = found[0]?.topic;
 				}
 				if (topic?.startsWith("-")) throw new Error("not a topic name");
-				const r = await core([params.what, ...(topic ? [topic] : [])], ctx.cwd);
+				const r = await core([params.what, ...(topic ? [topic] : [])], at(ctx));
 				if (!r.ok) throw new Error(r.err);
 				return { content: [{ type: "text", text: r.out.slice(0, 40_000) }], details: undefined };
 			},
@@ -430,7 +484,7 @@ export function createExtension(core: Core = realCore) {
 				if (names.length !== params.to.length || names.includes("human")) throw new Error("names are lowercase, and 'human' is the user");
 				if (params.reply_to && !POST_ID.test(params.reply_to)) throw new Error("not a post id");
 				const r = await core(commArgs("post", "--topic", params.topic, "--from", me, "--to", names.join(","), "--type", params.type,
-					...(params.reply_to ? ["--reply-to", params.reply_to] : []), "--body-file", "-"), ctx.cwd, params.body, "comm");
+					...(params.reply_to ? ["--reply-to", params.reply_to] : []), "--body-file", "-"), at(ctx), params.body, "comm");
 				if (!r.ok) throw new Error(r.err);
 				return { content: [{ type: "text", text: `Posted ${r.out.trim()} on ${params.topic}.` }], details: undefined };
 			},
@@ -450,7 +504,7 @@ export function createExtension(core: Core = realCore) {
 				await plainTopic(ctx, params.topic);
 				const until = Date.now() + (params.seconds ?? 120) * 1000;
 				for (;;) {
-					const r = await core(commArgs("read", "--topic", params.topic, "--to", me, "--cursor", me, "--json"), ctx.cwd, undefined, "comm");
+					const r = await core(commArgs("read", "--topic", params.topic, "--to", me, "--cursor", me, "--json"), at(ctx), undefined, "comm");
 					if (!r.ok) throw new Error(r.err);
 					const found = JSON.parse(r.out || "[]") as Post[];
 					if (found.length) {
