@@ -84,8 +84,10 @@ bug fix to several runs at once.
 | `/swarm-team retro \| learn` | View team retro lessons or keep a suggested lesson |
 | `/swarm-team capabilities \| stats \| doctor` | List agent models, track record, or check setup |
 
-`solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--omnigent`.
+`solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--sign-proof`, `--omnigent`.
 `/swarm` and `/swarm-team` complete their subcommands with `tab`.
+
+Every solve records an in-flight SHA-256 hash-chained proof ledger (`<topic>.proof.jsonl`, unsigned by default; `--sign-proof` attaches topic-bound HMAC signatures when `AGENT_COMM_KEY_FILE` is configured). Inspect or verify it with `python3 -B core/swarm.py proof <topic> [--verify-only|--json|--require-sig|--expect-root <sha256>]`.
 
 The model gets three tools:
 
@@ -157,6 +159,22 @@ pi -e .
 
 `npm test` type-checks against pi, runs the extension tests, and runs the core tests. `core/` is the same in all three
 plugins and works on its own: `python3 core/swarm.py --help`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Proof ledger
+
+Every solve records an in-flight, append-only SHA-256 hash-chained proof ledger (`<topic>.proof.jsonl`, mode `0600`,
+`O_NOFOLLOW`, `flock`-locked) outside the agent-writable worktree. It binds `start`, `plan`, `approve`, baseline and
+attempt checks (`pre_check_diff_sha256` captured before checks run, in-memory `log_sha256`), `review` requirements,
+`done`, and `apply` so gaps stay visible instead of being hidden behind post-hoc prose.
+
+- **Default (unsigned):** zero key setup; detects edits, deletions, and reordering.
+- **Opt-in signing (`--sign-proof`):** attaches topic-bound HMAC-SHA256 signatures using `AGENT_COMM_KEY_FILE`.
+- **Inspect or verify:** `/swarm proof <topic> [--verify-only|--json|--require-sig|--expect-root <sha256>]` (or
+  `python3 -B core/swarm.py proof <topic>`).
+
+Paste the rendered proof table and `Root: <sha256>` hash into pull requests, and pin `--expect-root <sha256>` to detect
+tail truncation later. Local HMAC signing proves writer possession of `board.key` only; CI re-execution from the PR head
+SHA remains the authoritative merge gate.
 
 ## Credit
 

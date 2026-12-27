@@ -25,6 +25,7 @@ import agents  # noqa: E402
 import comm  # noqa: E402
 import env  # noqa: E402
 import flow  # noqa: E402
+import proof  # noqa: E402
 import record  # noqa: E402
 import retro  # noqa: E402
 
@@ -320,6 +321,9 @@ def start(problem, top, root, args, extra_tops=()):
     base = bases[top]
     if args.notify:
         comm._name(args.notify, "notify")
+    sign_proof = bool(getattr(args, "sign_proof", False))
+    if sign_proof and comm.board_key(root) is None:
+        raise comm.CommError("--sign-proof requires a board key. Create one with: comm.py keygen")
     # Ask only when interactive and no team is saved (or in demo). A saved regular team starts immediately.
     demo = args.func is cmd_demo
     person = args.ask or args.host in ("claude", "pi", "agy") or (sys.stdin.isatty() and sys.stdout.isatty())
@@ -368,7 +372,7 @@ def start(problem, top, root, args, extra_tops=()):
         "team": team, "backend": "omnigent" if args.omnigent else "cli", "check": check, "host": args.host,
         "notify": args.notify, "phase": "discussing", "step": "starting", "started": now, "updated": now,
         "problem": problem.rstrip(), "sessions": {}, "objections": {}, "noise": [], "turns": [],
-        "demo": demo,
+        "demo": demo, "sign_proof": sign_proof,
     }
     if multi:
         state["repos"] = [{
@@ -387,6 +391,12 @@ def start(problem, top, root, args, extra_tops=()):
     )
     run.post("swarm", "brief", f"PROBLEM\n{problem}{repo_lines}\n\nCHECK: {check or 'none'}")
     comm._atomic_write(comm._topic_dir(root, topic) / BRIEF, problem + "\n")
+    run._record_proof(
+        "start", "swarm",
+        base_sha=base,
+        repos=[{"name": r["name"], "base": r["base"]} for r in run.repos],
+        detail=f"repos={len(run.repos)} dirty_base={dirty}",
+    )
     if not args.background:
         who = "" if ask else f"Team:  {env.describe(team)}\n"
         print(f"{title}\nTopic: {topic}\n{who}Check: {check or 'none'}\n", flush=True)
@@ -568,6 +578,7 @@ def cmd_approve(args):
              notify=args.notify or run.s.get("notify"))
     mode = " (parallel split)" if parallel else ""
     run.post("swarm", "reply", f"The user approved plan {run.s['plan_id']}{mode}.")
+    run._record_proof("approve", flow.USER, plan_id=run.s["plan_id"], parallel=parallel, detail=f"approved{mode}")
     return go(run, args)
 
 
@@ -680,6 +691,37 @@ def cmd_cancel(args):
     raise comm.CommError(f"{topics[0]} did not stop; its process is {pid}.")
 
 
+def cmd_proof(args):
+    """Verify and explain the append-only proof ledger for a run (single read)."""
+    run = pick(args, None, "available to inspect", running_ok=True)
+    require_sig = bool(run.s.get("sign_proof") or getattr(args, "require_sig", False))
+    raw_key = comm.board_key(run.root)
+    key = proof.derive_key(raw_key, run.topic) if raw_key is not None else None
+    if require_sig and key is None:
+        raise comm.CommError("Signature required (--sign-proof/--require-sig), but no board key is available.")
+    ok, root_hash, errors, records, mode = proof.verify_with_records(
+        run.proof_path,
+        key=key,
+        require_sig=require_sig,
+        allow_empty=False,
+        topic=run.topic,
+        expect_root=getattr(args, "expect_root", None),
+    )
+    if args.json:
+        print(json.dumps({"topic": run.topic, "ok": ok, "mode": mode, "signed": mode.startswith("signed"),
+                          "root": root_hash, "errors": errors, "events": records}))
+    elif args.verify_only:
+        print(
+            f"proof: {'VALID' if ok else 'INVALID'} "
+            f"mode={proof._cell(mode, 32)} root={proof._cell(root_hash or 'none', 64)}"
+        )
+        for err in errors:
+            print(f"- {proof._cell(err, 160)}")
+    else:
+        print(proof.render_explain(ok, root_hash, errors, records, mode))
+    return 0 if ok else 1
+
+
 def cmd_diff(args):
     run = pick(args, ("done",), "finished")
     if Path(run.s["worktree"]).is_dir():
@@ -716,6 +758,12 @@ def cmd_apply(args):
                 f"It does not fit your current files, so nothing was changed: {comm._printable(r.stderr.strip())}. "
                 f"Commit or stash what conflicts, or merge by hand from {run.s['worktree']}")
         run.save(phase="applied", step="applied")
+        run._record_proof(
+            "apply", flow.USER,
+            anyway=bool(args.anyway),
+            diff_sha256=run.s.get("fingerprint"),
+            detail=f"applied anyway={bool(args.anyway)}",
+        )
         cleanup(run)
         print(f"Applied to {run.s['repo']}, not committed: {', '.join(run.s['files'])}\n"
               f"Undo: git -C {run.s['repo']} apply -R {run.s['patch']}")
@@ -755,6 +803,12 @@ def cmd_apply(args):
             f"Undo: git -C {entry['repo']} apply -R {entry['patch']}"
         )
     run.save(phase="applied", step="applied", repos=run.repos)
+    run._record_proof(
+        "apply", flow.USER,
+        anyway=bool(args.anyway),
+        repos=[{"name": e["name"], "diff_sha256": e.get("fingerprint")} for e in to_apply],
+        detail=f"applied repos={len(to_apply)} anyway={bool(args.anyway)}",
+    )
     cleanup(run)
     print("\n".join(applied_lines) if applied_lines else "No changes to apply.")
     return 0
@@ -1088,6 +1142,8 @@ def parser():
                    help="additional or target repository path (repeatable; each gets its own <repo>-<topic> worktree)")
     p.add_argument("--check", help="command that must pass (default: the project's own tests)")
     p.add_argument("--no-check", action="store_true", help="do not run any test command")
+    p.add_argument("--sign-proof", action="store_true",
+                   help="sign proof ledger entries with the board HMAC key (default: unsigned)")
     starts(add("demo", cmd_demo, "see a whole run on a throwaway project"))
     p = runs_agents(add("approve", cmd_approve, "build the plan", "maybe"))
     p.add_argument("--parallel", action="store_true", help="build approved SPLIT workstreams in parallel")
@@ -1101,6 +1157,11 @@ def parser():
     p = add("say", cmd_say, "add a remark while agents work; they read it on their next turn", "maybe")
     p.add_argument("text", nargs="*", help="'-' reads it from stdin")
     add("diff", cmd_diff, "show the result as a diff", "maybe")
+    p = add("proof", cmd_proof, "verify and explain a run's hash-chained proof ledger", "maybe")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--verify-only", action="store_true")
+    p.add_argument("--require-sig", action="store_true", help="require valid HMAC signatures on every record")
+    p.add_argument("--expect-root", metavar="SHA256", help="fail unless ledger root matches this 64-hex hash")
     p = add("apply", cmd_apply, "put the result in your checkout, uncommitted", "maybe")
     p.add_argument("--anyway", action="store_true", help="apply even though files changed after the review")
     add("discard", cmd_discard, "drop a run with its worktree and branch", "maybe")

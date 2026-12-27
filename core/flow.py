@@ -15,6 +15,7 @@ from pathlib import Path
 import agents
 import comm
 import env
+import proof
 import retro
 
 MAX_FIXES = 2
@@ -211,6 +212,24 @@ class Flow:
     @property
     def topic(self):
         return self.s["topic"]
+
+    @property
+    def proof_path(self):
+        return self.path.with_suffix(".proof.jsonl")
+
+    def _record_proof(self, phase, actor, **fields):
+        sign = bool(self.s.get("sign_proof"))
+        key = None
+        if sign:
+            raw_key = comm.board_key(self.root)
+            if raw_key is None:
+                raise comm.CommError("Proof signing requested (--sign-proof), but no board key is configured.")
+            key = proof.derive_key(raw_key, self.topic)
+        payload = dict(fields)
+        payload["phase"] = phase
+        payload["actor"] = actor
+        with self._lock:
+            proof.append(self.proof_path, payload, key=key, require_sig=sign, topic=self.topic)
 
     def save(self, **changes):
         with self._lock:
@@ -421,6 +440,15 @@ class Flow:
         split = parse_split(plan)
         self.save(phase="planned", step="waiting for you", plan=plan, plan_id=plan_id, objections=still, noise=noise,
                   split=split, parallel=False)
+        self._record_proof(
+            "plan", self.lead["name"],
+            plan_id=plan_id,
+            plan_sha256=proof.hash_bytes(plan.encode("utf-8")),
+            problem_sha256=proof.hash_bytes(self.brief().encode("utf-8")),
+            base_sha=self.s.get("base"),
+            objections=len(still),
+            detail=f"plan_id={plan_id} objections={len(still)}",
+        )
         self.notify(f"The plan for {self.topic} is ready. Objections still open: {', '.join(still) or 'none'}. Show "
                     f"the user the plan; only the user approves it, with: {self.hint('approve')}")
 
@@ -470,7 +498,7 @@ class Flow:
     def fingerprint(diff):
         return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
-    def _run_repo_check(self, entry):
+    def _run_repo_check(self, entry, stage="attempt", attempt=None, diff_sha256=None):
         check = entry.get("check")
         if not check:
             return None, f"No check command for {entry['name']}."
@@ -487,20 +515,32 @@ class Flow:
             if not self.multi:
                 self.s["noise"] = noise
         text = (out + err).strip()
+        log_bytes = (text + "\n").encode("utf-8")
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", entry["name"]).strip("-") or "repo"
         log_name = (self.path.with_suffix(".check.log") if not self.multi
-                    else self.path.parent / f"{self.topic}--{entry['name']}.check.log")
+                    else self.path.parent / f"{self.topic}--{safe_name}.check.log")
         comm._atomic_write(log_name, text + "\n")
         self.out(f"  {label}exit {code}")
+        self._record_proof(
+            "check", "swarm",
+            repo=entry["name"],
+            stage=stage,
+            attempt=attempt,
+            cmd=check,
+            exit=code,
+            diff_sha256=diff_sha256,
+            log_sha256=proof.hash_bytes(log_bytes),
+        )
         return code, f"{label}`{check}` exited {code}\n\n{text[-TAIL_CHARS:]}"
 
-    def run_check(self):
+    def run_check(self, stage="attempt", attempt=None, diff_sha256=None):
         if not self.multi:
             if not self.s["check"]:
                 return None, "No check command was given, so nothing was tested."
-            return self._run_repo_check(self.repos[0])
+            return self._run_repo_check(self.repos[0], stage=stage, attempt=attempt, diff_sha256=diff_sha256)
         codes, reports = [], []
         for entry in self.repos:
-            code, report = self._run_repo_check(entry)
+            code, report = self._run_repo_check(entry, stage=stage, attempt=attempt, diff_sha256=diff_sha256)
             codes.append(code)
             reports.append(report)
         non_zero = [c for c in codes if c not in (None, 0)]
@@ -541,6 +581,7 @@ class Flow:
         if outside:
             msg = f"Parallel build edited files outside declared SPLIT scopes: {', '.join(outside)}"
             self.post("swarm", "reply", msg)
+            self._record_proof("scope_violation", "swarm", files=outside, detail=msg[:120])
 
     def build(self):
         builder, reviewer = self.builder["name"], self.reviewer["name"]
@@ -558,8 +599,12 @@ class Flow:
                               "anything you left out."), ""
             if "check_before" not in self.s:
                 # A check that already fails is not the builder's fault; without this nobody would know.
-                before, report = self.run_check()
+                before, report = self.run_check(stage="baseline", attempt=0)
                 self.save(check_before=before)
+                if before is None:
+                    self._record_proof("check_before", "swarm", outcome="no_check", detail="no check command")
+                else:
+                    self._record_proof("check_before", "swarm", exit=before, detail=f"baseline exit={before}")
                 if before not in (None, 0):
                     self.post("swarm", "reply", f"Before any change: {report}")
         for attempt in range(1, MAX_FIXES + 2):
@@ -578,10 +623,21 @@ class Flow:
                 raise comm.CommError(
                     f"{builder} changed no files. The board has its answer. If it may not edit files, `doctor --live` "
                     "says so, and `team` sets another builder for the next solve.")
-            code, report = self.run_check()
+            # Capture diff hash BEFORE running checks so check proofs bind causally to tested bytes.
+            pre_diff = self.diff()
+            pre_mark = self.fingerprint(pre_diff)
+            self._record_proof(
+                "diff", builder, diff_sha256=pre_mark, attempt=attempt, detail=f"pre-check attempt={attempt}",
+            )
+            code, report = self.run_check(stage="attempt", attempt=attempt, diff_sha256=pre_mark)
             # Judge what the checks left behind, and fingerprint it so later edits are noticed.
             diff, readable = self.diff(), self.diff(binary=False)
             mark = self.fingerprint(diff)
+            if mark != pre_mark:
+                self._record_proof(
+                    "diff_mutated", "swarm", diff_sha256=mark, pre_check_diff_sha256=pre_mark,
+                    attempt=attempt, detail=f"check mutated tracked files ({pre_mark[:12]}->{mark[:12]})",
+                )
             self.post("swarm", "reply", f"Check run {attempt} on diff {mark[:12]}: {report}")
             self.step(f"{reviewer} reviews the diff{again}")
             review = self.ask(self.reviewer, (
@@ -602,9 +658,16 @@ class Flow:
                 result = "CHANGES"
                 self.post("swarm", "blocker", "The review passed it, but marked a requirement as not met, so it "
                                               "counts as CHANGES.")
-            if self.diff() != diff:
+            post_review_diff = self.diff()
+            if post_review_diff != diff:
                 result = None
                 self.post("swarm", "blocker", "Files changed during review, so the review does not count.")
+                self._record_proof(
+                    "review_invalidated", "swarm",
+                    diff_sha256=mark,
+                    post_review_diff_sha256=self.fingerprint(post_review_diff),
+                    detail="files changed during review",
+                )
             self.out(f"  {reviewer}: {result or 'unclear'}")
             patch = self.path.with_suffix(".patch")
             comm._atomic_write(patch, diff)
@@ -627,6 +690,21 @@ class Flow:
             extra_state = {"repos": self.repos} if self.multi else {}
             self.save(rounds=rounds, check_exit=code, review=result, attempts=attempt, patch=str(patch),
                       fingerprint=mark, requirements=requirements, files=all_files, **extra_state)
+            req_summary = [
+                {"met": bool(r["met"]), "text": str(r.get("text") or "")[:120]}
+                for r in requirements
+            ]
+            self._record_proof(
+                "review", reviewer,
+                verdict=result or "unclear",
+                diff_sha256=mark,
+                attempt=attempt,
+                requirements=req_summary,
+                detail=(
+                    f"met={sum(1 for r in requirements if r['met'])} "
+                    f"unmet={sum(not r['met'] for r in requirements)}"
+                ),
+            )
             if result == "PASS" and code in (0, None):
                 break
             task = ("Fix the problems found by the check and the review, changing as little as possible. If you think "
@@ -634,6 +712,18 @@ class Flow:
             feedback = f"\nCURRENT DIFF\n{readable[:DIFF_CHARS]}"
         # Save and notify BEFORE running retro so finished work is never held hostage.
         self.save(phase="done", step="waiting for you")
+        repos_summary = [
+            {"name": r["name"], "base": r["base"], "diff_sha256": r.get("fingerprint") or self.s.get("fingerprint")}
+            for r in self.repos
+        ]
+        self._record_proof(
+            "done", "swarm",
+            outcome="READY" if self.ready else "NEEDS_ATTENTION",
+            diff_sha256=self.s.get("fingerprint"),
+            repos=repos_summary,
+            outside_scope=bool(self.s.get("outside_scope")),
+            detail=f"files={len(self.s.get('files') or [])} check_exit={self.s.get('check_exit')}",
+        )
         self.post("swarm", "done", self.summary())
         self.notify(self.summary())
         self.look_back(retro.trouble(self.s, self.s["rounds"][began:], sent_back))
