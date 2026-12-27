@@ -84,8 +84,10 @@ bug fix to several runs at once.
 | `/swarm-team retro \| learn` | View team retro lessons or keep a suggested lesson |
 | `/swarm-team capabilities \| stats \| doctor` | List agent models, track record, or check setup |
 
-`solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--omnigent`.
+`solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--sign-proof`, `--omnigent`.
 `/swarm` and `/swarm-team` complete their subcommands with `tab`.
+
+Every solve records an in-flight SHA-256 hash-chained proof ledger (`<topic>.proof.jsonl`, unsigned by default; `--sign-proof` attaches topic-bound HMAC signatures when `AGENT_COMM_KEY_FILE` is configured). Inspect or verify it with `python3 -B core/swarm.py proof <topic> [--verify-only|--json|--require-sig|--expect-root <sha256>]`.
 
 The model gets three tools:
 
