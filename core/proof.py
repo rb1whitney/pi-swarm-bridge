@@ -517,7 +517,8 @@ def _cli(argv: list[str] | None = None) -> int:
     ok, root, errors, records, mode = verify_with_records(
         args.ledger,
         key=key,
-        require_sig=bool(args.require_sig),
+        # Whoever supplies a key expects signatures: an unsigned ledger must not pass
+        require_sig=args.require_sig or key is not None,
         allow_empty=False,
         topic=args.topic,
         expect_root=args.expect_root,

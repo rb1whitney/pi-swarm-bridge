@@ -351,6 +351,23 @@ class ProofLedgerIntegrationTest(unittest.TestCase):
         self.assertEqual(rc_bad, 1)
         self.assertIn("INVALID", out_bad.getvalue())
 
+    def test_solo_cli_given_a_key_refuses_an_unsigned_ledger(self):
+        def cli(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(comm, "board_key", return_value=b"k" * 32):
+                return proof._cli([str(arg) for arg in args]), out.getvalue()
+
+        key = ("--topic", "solo-2", "--sign-root", self.base)
+        event = ("--phase", "check", "--actor", "solo", "--exit", "0")
+        signed, forged = self.base / "signed.proof.jsonl", self.base / "forged.proof.jsonl"
+        self.assertEqual(cli("append", signed, *event, *key)[0], 0)
+        self.assertEqual(cli("append", forged, *event, "--topic", "solo-2")[0], 0)
+        for command in ("verify", "explain"):
+            self.assertEqual(cli(command, signed, *key)[0], 0)
+            rc, text = cli(command, forged, *key)
+            self.assertEqual(rc, 1)
+            self.assertIn("missing required signature", text)
+
 
 if __name__ == "__main__":
     unittest.main()
