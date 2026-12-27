@@ -318,6 +318,39 @@ class ProofLedgerIntegrationTest(unittest.TestCase):
                 swarm.start("update app", self.repo, env.board_root(args.cwd), args)
         self.assertIn("--sign-proof", str(ctx.exception))
 
+    def test_solo_cli_append_verify_explain_and_tamper(self):
+        ledger = self.base / "solo.proof.jsonl"
+        log_file = self.base / "check.log"
+        log_file.write_text("OK\n", encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = proof._cli([
+                "append", str(ledger), "--phase", "check", "--actor", "solo-agent",
+                "--repo", "demo-repo", "--cmd", "pytest", "--exit", "0",
+                "--log", str(log_file), "--topic", "solo-1",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertIn("seq=0 hash=", out.getvalue())
+
+        out_ver = io.StringIO()
+        with contextlib.redirect_stdout(out_ver):
+            rc_ver = proof._cli(["verify", str(ledger), "--topic", "solo-1"])
+        self.assertEqual(rc_ver, 0)
+        self.assertIn("proof: VALID", out_ver.getvalue())
+
+        out_exp = io.StringIO()
+        with contextlib.redirect_stdout(out_exp):
+            rc_exp = proof._cli(["explain", str(ledger), "--topic", "solo-1"])
+        self.assertEqual(rc_exp, 0)
+        self.assertIn("Proof Ledger: VALID", out_exp.getvalue())
+
+        ledger.write_text(ledger.read_text(encoding="utf-8") + "bad\n", encoding="utf-8")
+        out_bad = io.StringIO()
+        with contextlib.redirect_stdout(out_bad):
+            rc_bad = proof._cli(["verify", str(ledger), "--topic", "solo-1"])
+        self.assertEqual(rc_bad, 1)
+        self.assertIn("INVALID", out_bad.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

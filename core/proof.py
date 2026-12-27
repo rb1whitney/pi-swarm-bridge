@@ -439,3 +439,103 @@ def explain(
         topic=topic, expect_root=expect_root,
     )
     return render_explain(ok, root, errors, records, mode)
+
+
+def _cli(argv: list[str] | None = None) -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser(description="Append, verify, or explain a hash-chained proof ledger.")
+    sub = ap.add_subparsers(dest="cmd_name", required=True)
+
+    p_app = sub.add_parser("append", help="append one observed event to a proof ledger")
+    p_app.add_argument("ledger", type=Path)
+    p_app.add_argument("--phase", required=True)
+    p_app.add_argument("--actor", required=True)
+    p_app.add_argument("--repo")
+    p_app.add_argument("--cmd")
+    p_app.add_argument("--exit", dest="exit_code", type=int)
+    p_app.add_argument("--diff-sha256")
+    p_app.add_argument("--log", type=Path, help="hash this regular log file into log_sha256")
+    p_app.add_argument("--outcome")
+    p_app.add_argument("--verdict")
+    p_app.add_argument("--detail")
+    p_app.add_argument("--topic")
+    p_app.add_argument("--sign-root", type=Path, help="board root to derive topic-bound HMAC key via board.key")
+
+    for name, help_text in (
+        ("verify", "verify ledger integrity and print root hash"),
+        ("explain", "verify and render PR proof table + root hash"),
+    ):
+        p = sub.add_parser(name, help=help_text)
+        p.add_argument("ledger", type=Path)
+        p.add_argument("--topic")
+        p.add_argument("--require-sig", action="store_true")
+        p.add_argument("--expect-root")
+        p.add_argument("--sign-root", type=Path, help="board root to derive topic-bound HMAC key via board.key")
+        if name == "explain":
+            p.add_argument("--json", action="store_true")
+
+    args = ap.parse_args(argv)
+    key = None
+    if args.sign_root is not None:
+        raw_key = comm.board_key(args.sign_root)
+        if raw_key is None:
+            print("proof: --sign-root specified, but no board key is configured", flush=True)
+            return 1
+        if not args.topic:
+            print("proof: --topic is required when using --sign-root", flush=True)
+            return 1
+        key = derive_key(raw_key, args.topic)
+
+    if args.cmd_name == "append":
+        event: dict[str, object] = {"phase": args.phase, "actor": args.actor}
+        for k, v in (
+            ("repo", args.repo),
+            ("cmd", args.cmd),
+            ("exit", args.exit_code),
+            ("diff_sha256", args.diff_sha256),
+            ("outcome", args.outcome),
+            ("verdict", args.verdict),
+            ("detail", args.detail),
+        ):
+            if v is not None:
+                event[k] = v
+        if args.log is not None:
+            digest = file_sha256(args.log)
+            if digest is None:
+                print(f"proof: cannot hash log file: {_cell(args.log, 120)}", flush=True)
+                return 1
+            event["log_sha256"] = digest
+        try:
+            rec = append(args.ledger, event, key=key, require_sig=bool(key), topic=args.topic)
+        except (OSError, ValueError) as exc:
+            print(f"proof: {_cell(exc, 200)}", flush=True)
+            return 1
+        print(f"seq={rec['seq']} hash={rec['hash']}")
+        return 0
+
+    ok, root, errors, records, mode = verify_with_records(
+        args.ledger,
+        key=key,
+        require_sig=bool(args.require_sig),
+        allow_empty=False,
+        topic=args.topic,
+        expect_root=args.expect_root,
+    )
+    if args.cmd_name == "explain":
+        if args.json:
+            print(json.dumps({
+                "ok": ok, "mode": mode, "signed": mode.startswith("signed"),
+                "root": root, "errors": errors, "events": records,
+            }))
+        else:
+            print(render_explain(ok, root, errors, records, mode))
+    else:
+        print(f"proof: {'VALID' if ok else 'INVALID'} mode={_cell(mode, 32)} root={_cell(root or 'none', 64)}")
+        for err in errors:
+            print(f"- {_cell(err, 160)}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())
