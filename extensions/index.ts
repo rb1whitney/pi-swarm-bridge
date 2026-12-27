@@ -18,6 +18,7 @@ const COMMANDS: Record<string, string> = {
 	answer: "say who should work on it, or answer what the agents asked",
 	show: "print the plan or the result",
 	diff: "print the result as a diff",
+	proof: "verify and explain the hash-chained proof ledger",
 	apply: "put the result in your files, uncommitted",
 	discard: "drop the run (run twice to confirm)",
 	cancel: "stop working agents",
@@ -337,6 +338,12 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 						const r = await core(["diff", run.topic], at(ctx));
 						if (!r.ok) return ctx.ui.notify(r.err, "error");
 						return r.out.trim() ? emit("diff", r.out) : ctx.ui.notify(`'${run.topic}' has no changes.`, "info");
+					}
+					case "proof": {
+						const args = words(rest);
+						const r = await core(["proof", ...args], at(ctx));
+						if (!r.ok && !r.out.trim()) return ctx.ui.notify(r.err, "error");
+						return emit("text", r.out || r.err);
 					}
 					case "status":
 						return print(["status", "--host", "pi"]);
