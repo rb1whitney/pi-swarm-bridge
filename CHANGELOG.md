@@ -5,6 +5,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- `/swarm-board <topic> report` prints and saves one page about a run: what was disputed, sent back, proven and left open.
+  It is made of quotes and recorded facts, and starts no agent.
+- A suggested lesson now says what went wrong, is announced with the result and stays on the board until you keep, edit or
+  dismiss it. `/swarm-team dismiss` is new, and the printed command to keep a lesson works.
 - `/swarm <problem>` works without `solve`. A mistyped command asks what you meant and starts nobody.
 - A solve started outside a project keeps your request; `/swarm --in <folder>` starts it there, without a restart.
 - `/swarm --repo <folder>`, once per repository, runs one solve across all of them.

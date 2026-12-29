@@ -162,13 +162,13 @@ Answer every question, because the agents decide the ones you skip. "You decide"
 ## Workflow 8: learn from a run that went wrong
 
 When the review or you send a build back, the team holds a blameless retro and may suggest one lesson with the result. You
-do not have to accept it:
+do not have to accept it. The board shows it, also after you applied the work, until you answer:
 
 | You want to | Do this | What happens |
 | --- | --- | --- |
-| Skip it | Nothing | The agents never see it |
-| Keep it | `/swarm learn`, or `l` in the live view | The agents it is for read it on every turn from then on |
-| Reword it | Keep it, then edit the file that `/swarm retro` names | Your words count from the next turn |
+| Turn it down | `/swarm-team dismiss <topic>` | The agents never see it, and nobody asks again |
+| Keep it | `/swarm-team learn <topic>` | The agents it is for read it on every turn from then on |
+| Reword it | `/swarm-team learn <topic> <your words>` | Your words are kept instead |
 | Drop one you kept | Delete its line in that file | It is gone from the next turn |
 
 Keep a lesson if it would help in other work too. Skip it if it only fits this one change, or if it is wrong: agents follow

@@ -26,7 +26,7 @@ const COMMANDS: Record<string, string> = {
 	help: "this list",
 };
 // Subcommands that live under /swarm-team.
-const MOVED = ["team", "retro", "learn", "capabilities", "doctor", "stats"];
+const MOVED = ["team", "retro", "learn", "dismiss", "capabilities", "doctor", "stats"];
 // How each of the core's actions is run. Text goes over stdin, so nothing in it can act as an option.
 const ARGS: Record<string, (topic: string, flags: string[]) => string[]> = {
 	demo: () => ["demo", "--background", "--host", "pi"],
@@ -40,6 +40,7 @@ const ARGS: Record<string, (topic: string, flags: string[]) => string[]> = {
 	cancel: (t) => ["cancel", t],
 	answer: (t) => ["answer", t, "--background", "--host", "pi", "-"],
 	learn: (t, flags) => ["learn", t, ...flags],
+	dismiss: (t) => ["dismiss", t],
 };
 const SAID: Record<string, string> = {
 	demo: "A real run on a throwaway project with one bug. Your own files are not involved.",
@@ -145,7 +146,8 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 
 		/** Agents finished their part and it is the user's turn: say so. Nothing opens by itself. */
 		const arrived = (run: Run, ctx: ExtensionContext) => {
-			if (ctx.hasUI) ctx.ui.notify(`${run.label}: ${oneLine(run.title, 60)} (inspect: /swarm-board)`, run.phase === "failed" ? "warning" : "info");
+			const lesson = run.actions.some((a) => a.id === "learn") ? `. The team suggests a lesson: /swarm-board ${run.topic}` : "";
+			if (ctx.hasUI) ctx.ui.notify(`${run.label}: ${oneLine(run.title, 60)} (inspect: /swarm-board)${lesson}`, run.phase === "failed" ? "warning" : "info");
 		};
 
 		const start = (ctx: ExtensionContext) => {
@@ -245,12 +247,12 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 			const r = await core(["show", run.topic], at(ctx));
 			if (!r.ok) return ctx.ui.notify(r.err, "error");
 			const next = run.actions.filter((a) => a.enabled)
-				.map((a) => `  /swarm ${a.id === "approve-parallel" ? "approve --parallel" : a.id} ${run.topic}${a.input ? " <text>" : ""}   ${a.label}`);
+				.map((a) => `  ${MOVED.includes(a.id) ? "/swarm-team" : "/swarm"} ${a.id === "approve-parallel" ? "approve --parallel" : a.id} ${run.topic}${a.input ? " <text>" : ""}   ${a.label}`);
 			emit("plan", [
 				`${run.label}: ${oneLine(run.title, 80)} (${run.topic})`,
 				r.out.trim(),
 				...(run.dirty_base ? [DIRTY] : []),
-				...(next.length ? [`Next:\n\n\`\`\`\n${next.join("\n")}\n  /swarm-board ${run.topic}   Read the discussion\n\`\`\``] : []),
+				...(next.length ? [`Next:\n\n\`\`\`\n${next.join("\n")}\n  /swarm-board ${run.topic}   Read the discussion\n  /swarm-board ${run.topic} report   One page: disputes, evidence, gaps\n\`\`\``] : []),
 			].join("\n\n"));
 		};
 
@@ -264,7 +266,7 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 
 		const helpText = () => [
 			...Object.entries(COMMANDS).map(([n, d]) => `/swarm ${n.padEnd(16)} ${d}`),
-			"/swarm-board             show board, thread details, diffs, and inline replies",
+			"/swarm-board             show board, thread details, diffs, reports, and inline replies",
 			"/swarm-team              compose team, manage presets, retro lessons, diagnostics",
 		].join("\n");
 
@@ -351,6 +353,8 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 						return emit("text", helpText());
 					default: {
 						if (MOVED.includes(sub)) return ctx.ui.notify(`/swarm ${sub} is now /swarm-team${sub === "team" ? "" : ` ${sub}`}${rest ? ` ${rest}` : ""}`, "warning");
+						// One word after it is a run's name; more words are a problem that starts with "report".
+						if (sub.toLowerCase() === "report" && !/\s/.test(rest)) return ctx.ui.notify(`Reports are on the board: /swarm-board ${`${rest} report`.trim()}`, "info");
 						// Starting agents costs money, so a slip in a command or a stray word asks first.
 						const meant = Object.keys(COMMANDS).find((c) => isTypo(sub.toLowerCase(), c));
 						const asProblem = `To have agents solve it as a problem: /swarm solve ${typed}`;
@@ -418,6 +422,12 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 						const problem = await refresh(ctx);
 						if (problem) return ctx.ui.notify(problem, "error");
 						const o = await command("learn", "", ctx, about(rest), words(rest) ? [words(rest)] : []);
+						return ctx.ui.notify(o.said, o.ok ? "info" : "error");
+					}
+					case "dismiss": {
+						const problem = await refresh(ctx);
+						if (problem) return ctx.ui.notify(problem, "error");
+						const o = await command("dismiss", "", ctx, rest);
 						return ctx.ui.notify(o.said, o.ok ? "info" : "error");
 					}
 					case "capabilities":

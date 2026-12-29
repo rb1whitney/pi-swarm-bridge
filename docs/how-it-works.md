@@ -102,11 +102,26 @@ record and asked what about the way of working let it happen, never which agent 
 - **For the team**, the lead, the builder or the reviewer: how they work. These go with the team into every repository.
 - **For the project**: a lasting fact about the code or what you want. These stay with that repository.
 
-Nothing is learned without you. `/swarm learn` keeps the lesson, and doing nothing leaves it out; the
+Nothing is learned without you. The board shows the lesson until you keep, edit or dismiss it; the
 [usage guide](usage.md#workflow-8-learn-from-a-run-that-went-wrong) lists the choices. Kept lessons are given to the
 agents they are for on every turn. They are plain text files in `~/.config/agent-comm/lessons/`, at most 20 each, and
 yours to edit. They are not in the repository, so a project you clone cannot bring its own. A run without trouble has no
 retro and costs nothing extra.
+
+## The report
+
+`/swarm-board <topic> report` prints one page about a run and saves it as Markdown beside the run's record, outside your
+repository. No agent writes it, so it costs nothing: each line is a fact from the record or the
+[ledger](../README.md#proof-ledger), or a quote with the number of its post.
+
+- **Worth a look** comes first: what a green result can hide, such as work applied over a failed review.
+- **Goal**, **What you said** and **Disputed before the build** are quotes from the board.
+- **Sent back in review** lists what the review caught, and what was still open at the end.
+- **Evidence** holds only what the ledger backs, and nothing when the ledger does not verify.
+- **Not proven** holds the gaps that the plan or the builder named.
+
+It covers only work done through a run, and cannot say whether the goal was the right one. Quotes can hold private details:
+read the page before you share it.
 
 ## The record
 
