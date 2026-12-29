@@ -27,6 +27,7 @@ import env  # noqa: E402
 import flow  # noqa: E402
 import proof  # noqa: E402
 import record  # noqa: E402
+import report  # noqa: E402
 import retro  # noqa: E402
 
 VERSION = "0.1.0"
@@ -161,7 +162,8 @@ def actions(state, running):
         return [action("answer", "Answer", "r", primary=True, input=ask), discard]
     lesson = state.get("lesson")
     # The suggestion is the note, so every screen shows it, and doing nothing leaves it out.
-    learn = [action("learn", "Keep the lesson", "l", note=retro.suggestion(lesson))] if lesson else []
+    learn = [action("learn", "Keep the lesson", "l", note=retro.suggestion(lesson)),
+             action("dismiss", "Dismiss the lesson", "m")] if lesson else []
     if phase == "planned":
         note = env.same_model(state.get("team") or [])
         out = [action("approve", "Build it", "b", primary=True, note=note)]
@@ -559,7 +561,7 @@ def advance(topic, ask=False):
             raise comm.CommError(reason) from exc
     print(f"\n{run.summary()}")
     if run.s.get("lesson"):
-        print(f"\n{run.lesson_text()}\nKeep it for next time: {run.hint('learn')}")
+        print(f"\n{run.lesson_text()}")
     return 0 if run.ready or (run.s["review"] == "PASS" and run.s["check_exit"] is None) else 1
 
 
@@ -611,14 +613,36 @@ def cmd_learn(args):
                   ) if text else (lesson["who"], lesson["text"])
     where = retro.keep(who, words, run.s["repo"])
     if lesson and not is_running(run.s):
-        run.save(lesson=None)
+        answer = "kept" if (who, words) == (lesson["who"], lesson["text"]) else "edited"
+        run.save(lesson=None, lesson_answer={"answer": answer, "who": who, "text": words})
     print(f"Kept for {retro.WHO[who]}: {words}\nEdit or remove it in {where}")
+    return 0
+
+
+def cmd_dismiss(args):
+    """Turn down what the retro suggested. No agent ever sees it."""
+    if args.topic:
+        run = load(args.topic)
+    else:
+        waiting = [s["topic"] for s in runs(env.board_root(args.cwd)) if s.get("lesson")]
+        if len(waiting) > 1:
+            raise comm.CommError(f"Which one? {', '.join(waiting)}")
+        run = load(waiting[0]) if waiting else None
+    lesson = run and run.s.get("lesson")
+    if not lesson:
+        raise comm.CommError("No lesson is waiting here.")
+    if is_running(run.s):
+        raise comm.CommError(f"'{run.topic}' is working; wait for it first.")
+    run.save(lesson=None, lesson_answer={"answer": "dismissed", "who": lesson["who"], "text": lesson["text"]})
+    print(f"Dismissed: {lesson['text']}")
     return 0
 
 
 def cmd_retro(args):
     """What the team has learned, and what the last retros suggest."""
-    waiting = [s for s in runs(env.board_root(args.cwd)) if s.get("lesson")]
+    here = runs(env.board_root(args.cwd))
+    waiting = [s for s in here if s.get("lesson")]
+    answers = [s["lesson_answer"]["answer"] for s in here if s.get("lesson_answer")]
     have = False
     for who, title in (("project", "This project"), ("team", "The team, in every project")):
         where = retro.path(who, args.cwd)
@@ -629,7 +653,10 @@ def cmd_retro(args):
     for state in waiting:
         print(f"Suggested after {state['topic']}, for {retro.WHO[state['lesson']['who']]}: {state['lesson']['text']}\n"
               f"  keep it: {flow.command_for(args.host or state.get('host'), 'learn', state['topic'])}")
-    if not have and not waiting:
+    if answers:
+        # Mostly dismissed means that the retro is not worth its turn.
+        print("Your answers so far: " + ", ".join(f"{answers.count(a)} {a}" for a in ("kept", "edited", "dismissed")))
+    if not have and not waiting and not answers:
         print("No lessons yet. When a build is sent back, by the review or by you, the team holds a blameless "
               "retro and suggests one. You decide whether to keep it.")
     return 0
@@ -689,6 +716,23 @@ def cmd_cancel(args):
             return 0
         time.sleep(0.1)
     raise comm.CommError(f"{topics[0]} did not stop; its process is {pid}.")
+
+
+def write_report(run):
+    """The report, also saved beside the run's record: outside every repository, readable by the user alone."""
+    text = report.render(run, describe(run.s)["label"])
+    path = run.path.with_suffix(".report.md")
+    comm._atomic_write(path, text)
+    return text, path
+
+
+def cmd_report(args):
+    """One page about a run: what was asked, disputed, sent back, proven and left open."""
+    run = pick(args, None, "available to report on", running_ok=True)
+    text, path = write_report(run)
+    # The page is made to be passed on, so what only works on this machine stays out of it.
+    print(f"{text}\nSaved: {path}" + (f"\n{run.lesson_how()}" if run.s.get("lesson") else ""))
+    return 0
 
 
 def cmd_proof(args):
@@ -767,6 +811,8 @@ def cmd_apply(args):
         cleanup(run)
         print(f"Applied to {run.s['repo']}, not committed: {', '.join(run.s['files'])}\n"
               f"Undo: git -C {run.s['repo']} apply -R {run.s['patch']}")
+        if run.s.get("lesson"):
+            print(f"\n{run.lesson_text()}")
         return 0
     # Multi-repo: validate fingerprints and `git apply --check` across ALL repos before applying ANY.
     to_apply = []
@@ -811,6 +857,8 @@ def cmd_apply(args):
     )
     cleanup(run)
     print("\n".join(applied_lines) if applied_lines else "No changes to apply.")
+    if run.s.get("lesson"):
+        print(f"\n{run.lesson_text()}")
     return 0
 
 
@@ -901,11 +949,13 @@ def cmd_show(args):
     elif run.s["phase"] == "done":
         print(run.summary())
         if run.s.get("lesson"):
-            print(f"\n{run.lesson_text()}\nKeep it for next time: {run.hint('learn')}")
+            print(f"\n{run.lesson_text()}")
     elif run.s.get("plan"):
         print(run.plan_text())
     else:
         print(f"{run.s['title']}\n{describe(run.s)['label']}: {run.s['step']}")
+    if run.s["phase"] in ("applied", "discarded") and run.s.get("lesson"):
+        print(f"\n{run.lesson_text()}")
     return 0
 
 
@@ -1154,9 +1204,11 @@ def parser():
     add("retro", cmd_retro, "what the team has learned, and the lessons it suggests")
     p = add("learn", cmd_learn, "keep a lesson from a retro, or your own words", "maybe")
     p.add_argument("text", nargs="*", help="other words, optionally with who they are for, as in `reviewer: ...`")
+    add("dismiss", cmd_dismiss, "turn down a lesson from a retro", "maybe")
     p = add("say", cmd_say, "add a remark while agents work; they read it on their next turn", "maybe")
     p.add_argument("text", nargs="*", help="'-' reads it from stdin")
     add("diff", cmd_diff, "show the result as a diff", "maybe")
+    add("report", cmd_report, "one page about a run, from its board and its ledger", "maybe")
     p = add("proof", cmd_proof, "verify and explain a run's hash-chained proof ledger", "maybe")
     p.add_argument("--json", action="store_true")
     p.add_argument("--verify-only", action="store_true")
