@@ -17,7 +17,7 @@
  "tests/test_capabilities.py": "492d49a3ef04bc0b5713931f38e3f4d8b6f6cc8fac65d6aa28dcd72b352d6505",
  "tests/test_cli.py": "b4049fbb0172e7e77ae3d3991480720119e7c209e57188d509053ab3a5781486",
  "tests/test_comm.py": "0c378b0a0015829ca0c6401ce58d06831958f2021fec963c9f4b1902cde8abf2",
- "tests/test_multi_repo.py": "29bd22072ad518feeb95bcfa4a8a7d8fc7d864c52511b18e865567b73122af10",
+ "tests/test_multi_repo.py": "57bb18e8b969b5424fdcd89be801069243f59389dc309a3433d98aa57df54078",
  "tests/test_omnigent.py": "67f1fe227871bf42ba682d3c5d677bdc4846f6ae17489a48be3da5f605a447f6",
  "tests/test_proof.py": "ab319f6333f0a1b0e60bd728e652548aec639eb32d621fbd42ef2a864d5c5010",
  "tests/test_record.py": "b64fdeef635222de443316bbec7868aab2c1d1d221b81fcea794e132cbfa4c14",
