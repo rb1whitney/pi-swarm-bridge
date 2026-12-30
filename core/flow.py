@@ -91,9 +91,11 @@ def split_post(text):
 
 
 def unruled(parts, review):
-    """The parts of the user's posts that no requirement line of the review names. A mention elsewhere is no ruling."""
-    lines = [line for line in review.splitlines() if re.match(r"\s*[-*]\s*(?:NOT MET|MET|NOTHING ASKED)\b", line)]
-    named = {i for line in lines for i in re.findall(r"\d+-[\w-]+\.\d+", line)}
+    """The parts of the user's posts that no requirement line of the review begins with. An id further on in the line,
+    such as inside a quote, is a mention and no ruling."""
+    ruling = r"\s*[-*]\s*(?:NOT MET|MET|NOTHING ASKED)\b[\s:-]*((?:[\s,\[`]*\d+-[\w-]+\.\d+[\]`]*)+)"
+    begins = [m.group(1) for m in map(re.compile(ruling).match, review.splitlines()) if m]
+    named = {i for ids in begins for i in re.findall(r"\d+-[\w-]+\.\d+", ids)}
     return [p for p in parts if p["id"] not in named]
 
 

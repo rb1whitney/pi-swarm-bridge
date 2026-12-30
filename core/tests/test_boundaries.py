@@ -155,6 +155,8 @@ class RulingTest(Sandbox):
                   "- NOTHING ASKED: [004-human.4], [004-human.5]")
         self.assertEqual([p["id"] for p in flow.unruled(parts, review)], ["004-human.1"])
         self.assertEqual([r["met"] for r in flow.checklist(review)], [True, False])
+        quoted = "- MET: [004-human.1] \"x, unlike [004-human.2]\" (a.py:1)\n- MET: `004-human.3` and 004-human.4 too"
+        self.assertEqual([p["id"] for p in flow.unruled(parts, quoted)], ["004-human.2", "004-human.4", "004-human.5"])
 
     def test_a_long_paste_becomes_few_parts_and_loses_none(self):
         text = "\n".join(f"line {n}" for n in range(200))
