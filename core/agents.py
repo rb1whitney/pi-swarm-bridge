@@ -243,6 +243,7 @@ class OmnigentBackend:
         return json.loads(raw) if raw.strip() else {}
 
     def check(self, team):
+        self.direct.check(team)
         if shutil.which("omnigent") is None:
             raise comm.CommError("omnigent is not on PATH. Install it, or leave out --omnigent.")
         try:
@@ -257,14 +258,16 @@ class OmnigentBackend:
             for i in page.get("data", []) if i.get("type") == "message" and i.get("role") == "assistant"
         ]
 
-    def turn(self, member, prompt, cwd, write):
-        """One turn in the member's session, which is created on its first turn and woken on later ones.
+    def turn(self, member, prompt, cwd, write, extra_dirs=()):
+        """One building turn in the member's session, which is created on its first turn and woken on later ones.
 
+        A session keeps the permissions it was created with, so turns that must only read never use one: they run as a
+        direct command with read-only tools. So do turns across several repositories, which a session cannot see.
         There is no "finished" event, so this polls until the session is idle with the same new answer."""
         # In a new worktree agy's terminal first asks whether to trust the folder, which fails the Omnigent turn.
         # That answer is the user's, so agy runs as a one-shot command here too. So does codex, to keep its sandbox.
-        if member["kind"] in ("agy", "codex"):
-            return self.direct.turn(member, prompt, cwd, write)
+        if not write or extra_dirs or member["kind"] in ("agy", "codex"):
+            return self.direct.turn(member, prompt, cwd, write, extra_dirs=extra_dirs)
         sid, before = self.sessions.get(member["name"]), set()
         if sid is None:
             cmd = ["omnigent", "session", "create", "--server", self.url,
@@ -273,7 +276,7 @@ class OmnigentBackend:
             if member.get("model"):
                 cmd += ["--model", member["model"]]
             if member["kind"] == "claude":
-                cmd += ["--permission-mode", "auto"]
+                cmd += ["--permission-mode", "acceptEdits"]
             code, out, err = run(cmd, cwd, 180, prompt)
             match = re.search(r"\b(?:conv_)?[0-9a-f]{32}\b", out)
             if code != 0 or not match:

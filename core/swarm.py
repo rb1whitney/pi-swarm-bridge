@@ -505,7 +505,8 @@ def go(run, args):
 @contextlib.contextmanager
 def working_on(topic):
     """The lock keeps two builds out of one worktree and tells others which process to stop."""
-    lock = open(_path(topic).with_suffix(".lock"), "a+", encoding="utf-8")  # noqa: SIM115
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    lock = os.fdopen(os.open(_path(topic).with_suffix(".lock"), flags, 0o600), "a+", encoding="utf-8")
     with lock:
         for attempt in range(10):
             try:
@@ -794,12 +795,30 @@ def cmd_diff(args):
     return 0
 
 
+def refuse_links(run, args):
+    found = run.links_out()
+    if found and not args.anyway:
+        raise comm.CommError(
+            f"The result has links that lead out of the repository: {', '.join(comm._printable(f) for f in found)}. "
+            f"Nothing was applied. If that is what you want: {run.hint('apply')} --anyway")
+
+
+def take_back(entries):
+    """Undo the repositories already applied when a later one failed, and say in words where that leaves the user."""
+    left = [e for e in reversed(entries)
+            if subprocess.run(["git", "apply", "-R", "--whitespace=nowarn", e["patch"]], cwd=e["repo"],
+                              capture_output=True).returncode != 0]
+    if left:
+        return "Still applied, undo by hand: " + "; ".join(f"git -C {e['repo']} apply -R {e['patch']}" for e in left)
+    return "Nothing is left applied in the other repositories." if entries else "Nothing was applied."
+
+
 def cmd_apply(args):
     """Put the reviewed diff into the user's files, uncommitted, and print how to undo it.
 
-    Refuses when files changed after the review, unless `--anyway`. Across several repositories every patch is
-    tried first and none is applied if one does not fit. The applying itself is one repository after another:
-    should a later one still fail, the earlier ones stay applied."""
+    Refuses when files changed after the review or a link leads out of the repository, unless `--anyway`. The
+    ledger gets the hash of what was applied beside the hash of what was reviewed. Across several repositories every
+    patch is tried first, and should one still fail, those already applied are taken back."""
     run = pick(args, ("done",), "finished")
     if run.s["phase"] != "done" or is_running(run.s):
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; only a finished result can be applied.")
@@ -813,8 +832,9 @@ def cmd_apply(args):
                     f"Files changed after the review: {', '.join(changed)}. Nothing was applied. To have the change "
                     f"checked and reviewed: {run.hint('change')} <what you changed>. To apply it as it is: "
                     f"{run.hint('apply')} --anyway")
-            # The user chose to keep their own edits, so the stored patch must be what gets applied.
-            comm._atomic_write(Path(run.s["patch"]), diff)
+        refuse_links(run, args)
+        # Written again every time: what is applied must be what was just compared, not what the file held.
+        comm._atomic_write(Path(run.s["patch"]), diff)
         r = subprocess.run(["git", "apply", "--whitespace=nowarn", run.s["patch"]], cwd=run.s["repo"],
                            capture_output=True, text=True)
         if r.returncode != 0:
@@ -825,7 +845,8 @@ def cmd_apply(args):
         run._record_proof(
             "apply", flow.USER,
             anyway=bool(args.anyway),
-            diff_sha256=run.s.get("fingerprint"),
+            diff_sha256=run.fingerprint(diff),
+            reviewed_sha256=run.s.get("fingerprint"),
             detail=f"applied anyway={bool(args.anyway)}",
         )
         cleanup(run)
@@ -835,7 +856,8 @@ def cmd_apply(args):
             print(f"\n{run.lesson_text()}")
         return 0
     # Multi-repo: validate fingerprints and `git apply --check` across ALL repos before applying ANY.
-    to_apply = []
+    refuse_links(run, args)
+    to_apply, applied_sha = [], {}
     for entry in run.repos:
         r_diff = run._repo_diff(entry)
         if not r_diff.strip():
@@ -849,7 +871,8 @@ def cmd_apply(args):
                 raise comm.CommError(
                     f"[{entry['name']}] Files changed after the review: {', '.join(changed)}. Nothing was applied. "
                     f"To apply as is: {run.hint('apply')} --anyway")
-            comm._atomic_write(r_patch, r_diff)
+        comm._atomic_write(r_patch, r_diff)
+        applied_sha[entry["name"]] = run.fingerprint(r_diff)
         chk = subprocess.run(["git", "apply", "--check", "--whitespace=nowarn", str(r_patch)],
                              cwd=entry["repo"], capture_output=True, text=True)
         if chk.returncode != 0:
@@ -862,8 +885,8 @@ def cmd_apply(args):
         r = subprocess.run(["git", "apply", "--whitespace=nowarn", entry["patch"]], cwd=entry["repo"],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            raise comm.CommError(
-                f"[{entry['name']}] Failed to apply: {comm._printable(r.stderr.strip())}.")
+            raise comm.CommError(f"[{entry['name']}] Failed to apply: {comm._printable(r.stderr.strip())}. "
+                                 + take_back(to_apply[:to_apply.index(entry)]))
         applied_lines.append(
             f"Applied to {entry['repo']}, not committed: {', '.join(entry.get('files') or [])}\n"
             f"Undo: git -C {entry['repo']} apply -R {entry['patch']}"
@@ -872,7 +895,8 @@ def cmd_apply(args):
     run._record_proof(
         "apply", flow.USER,
         anyway=bool(args.anyway),
-        repos=[{"name": e["name"], "diff_sha256": e.get("fingerprint")} for e in to_apply],
+        repos=[{"name": e["name"], "diff_sha256": applied_sha[e["name"]], "reviewed_sha256": e.get("fingerprint")}
+               for e in to_apply],
         detail=f"applied repos={len(to_apply)} anyway={bool(args.anyway)}",
     )
     cleanup(run)

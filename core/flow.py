@@ -27,9 +27,7 @@ RETRO_SECONDS = 120
 USER = "human"  # the board name the person's own words are posted under
 
 
-def text_only(text):
-    """Agent text for the terminal: keep line breaks, drop escape sequences."""
-    return re.sub(rf"[\x00-\x08\x0b-\x1f\x7f-\x9f{comm.HIDDEN}]", "", text)
+text_only = comm.text_only
 
 
 def verdict(text, words):
@@ -155,6 +153,24 @@ def changed_files(worktree, base):
     tracked = env.git(worktree, "diff", "--name-only", "-z", base).split("\0")
     new = env.git(worktree, "ls-files", "-o", "--exclude-standard", "-z").split("\0")
     return sorted({f for f in tracked + new if f})
+
+
+def links_outside(worktree, names):
+    """Those of `names` that are links leading out of the repository. Applied, they would let a later write or read
+    through the link land somewhere else on the user's disk."""
+    top, found = Path(worktree).resolve(), []
+    for name in names:
+        link = Path(worktree) / name
+        if not link.is_symlink():
+            continue
+        target = os.path.normpath(os.path.join(os.path.dirname(name), os.readlink(link)))
+        try:
+            inside = link.resolve().is_relative_to(top)
+        except (OSError, RuntimeError):  # a loop
+            inside = False
+        if os.path.isabs(target) or target.split(os.sep)[0] == ".." or not inside:
+            found.append(name)
+    return found
 
 
 TEAM_ACTIONS = ("learn", "dismiss", "retro", "capabilities", "doctor", "stats")
@@ -497,8 +513,7 @@ class Flow:
     def _repo_diff(self, entry, binary=True):
         work = Path(entry["worktree"])
         env.git(work, "add", "-N", "--", ".")
-        noise = entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
-        spec = [f":(exclude,literal){f}" for f in noise]
+        spec = [f":(exclude,literal){f}" for f in self.noise_of(entry)]
         return env.git(work, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
                        "--dst-prefix=b/", *(["--binary"] if binary else []), entry["base"], "--", ".", *spec)
 
@@ -512,6 +527,30 @@ class Flow:
             if d.strip():
                 parts.append(f"=== {entry['name']} ===\n{d}")
         return "\n".join(parts)
+
+    def noise_of(self, entry):
+        return entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
+
+    def unread(self):
+        """Changed binary files. The text diff only says that they differ, so the reviewer is told which they are."""
+        found = []
+        for entry in self.repos:
+            spec = [f":(exclude,literal){f}" for f in self.noise_of(entry)]
+            rows = env.git(entry["worktree"], "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv",
+                           "-z", entry["base"], "--", ".", *spec)
+            names = [row.split("\t", 2)[2] for row in rows.split("\0") if row.startswith("-\t-\t")]
+            found += [f"{entry['name']}:{n}" if self.multi else n for n in names]
+        return found
+
+    def links_out(self):
+        """Links in the result that lead out of their repository."""
+        found = []
+        for entry in self.repos:
+            if Path(entry["worktree"]).is_dir():
+                names = [f for f in changed_files(entry["worktree"], entry["base"]) if f not in self.noise_of(entry)]
+                bad = links_outside(entry["worktree"], names)
+                found += [f"{entry['name']}:{n}" if self.multi else n for n in bad]
+        return found
 
     def untracked(self, work=None):
         out = env.git(work or self.work, "ls-files", "--others", "--exclude-standard", "-z")
@@ -678,6 +717,7 @@ class Flow:
                     attempt=attempt, detail=f"check mutated tracked files ({pre_mark[:12]}->{mark[:12]})",
                 )
             self.post("swarm", "reply", f"Check run {attempt} on diff {mark[:12]}: {report}")
+            unread = self.unread()
             self.step(f"{reviewer} reviews the diff{again}")
             review = self.ask(self.reviewer, (
                 "Review the diff against the user's request, the plan and the user's posts. First line: PASS or "
@@ -688,7 +728,9 @@ class Flow:
                 "for a real defect, an unmet requirement, a missed part of the plan or a failing check caused by the "
                 "diff; list each with file and line. Put minor remarks at the end."),
                 f"\nTHE USER'S REQUEST, WORD FOR WORD\n{self.brief()}\n\nDIFF\n{readable[:DIFF_CHARS]}"
-                + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else ""),
+                + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else "")
+                + (f"\n[binary files, contents not shown: {', '.join(comm._printable(f) for f in unread)}. Say whether "
+                   "the request needs each of them; one that it does not need is a defect]" if unread else ""),
                 job="review")
             self.post(reviewer, "reply", review)
             result = verdict(review, ("PASS", "CHANGES"))
@@ -728,7 +770,7 @@ class Flow:
                                                   "unmet": sum(not r["met"] for r in requirements)}]
             extra_state = {"repos": self.repos} if self.multi else {}
             self.save(rounds=rounds, check_exit=code, review=result, attempts=attempt, patch=str(patch),
-                      fingerprint=mark, requirements=requirements, files=all_files, **extra_state)
+                      fingerprint=mark, requirements=requirements, files=all_files, unread=unread, **extra_state)
             req_summary = [
                 {"met": bool(r["met"]), "text": str(r.get("text") or "")[:120]}
                 for r in requirements
@@ -830,6 +872,11 @@ class Flow:
         if s.get("outside_scope"):
             lines.append("- Parallel build edited files outside SPLIT scopes: "
                          + ", ".join(comm._printable(f) for f in s["outside_scope"][:10]))
+        for names, what in ((s.get("unread"), "Binary, so the contents were not shown to the reviewer"),
+                            (self.links_out(), "Links that lead out of the repository; applying them takes --anyway")):
+            if names:
+                lines.append(f"- {what}: {', '.join(comm._printable(f) for f in names[:10])}"
+                             + (f" and {len(names) - 10} more" if len(names) > 10 else ""))
         lines += [f"- Still objects to the plan: {n}" for n in s["objections"]]
         lines += [f"- See it:  {self.hint('diff')}", f"- Keep it: {self.hint('apply')}",
                   f"- Change it: {self.hint('change')} <what to change>", f"- Drop it: {self.hint('discard')}",

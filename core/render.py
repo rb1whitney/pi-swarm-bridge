@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import comm  # noqa: E402
 import env  # noqa: E402
+import flow  # noqa: E402
 import retro  # noqa: E402
 import swarm  # noqa: E402
 
@@ -21,13 +22,8 @@ PLAN_LIMIT = 6_000
 DIFF_LIMIT = 40_000
 POST_BODY_LIMIT = 400
 DEFAULT_POSTS = 8
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
-
-def _clean(text: str) -> str:
-    """Strip ANSI escapes and non-printable control characters except newlines/tabs."""
-    s = _ANSI_RE.sub("", str(text or ""))
-    return "".join(ch for ch in s if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127))
+_clean = comm.text_only
 
 
 def _cell(text: str, limit: int = 40) -> str:
@@ -350,7 +346,7 @@ def board_reply(
     cwd: str,
     selector: str,
     text: str,
-    sender: str = "user",
+    sender: str = flow.USER,
     board_cmd: str = "/swarm-board",
 ) -> str:
     """Post one message on a run or topic and show the thread's newest posts. It starts nobody."""
@@ -405,7 +401,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--board-cmd", default="/swarm-board")
     ap.add_argument("--swarm-cmd", default="/swarm")
     ap.add_argument("--team-cmd", default="/swarm-team")
-    ap.add_argument("--sender", default="user")
+    ap.add_argument("--sender", default=flow.USER)
+    ap.add_argument("--read-only", action="store_true", help="refuse to post; for a caller that is not the user")
     ap.add_argument("--host", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -425,6 +422,11 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     try:
+        posts = args.cmd == "say" or (args.cmd == "board" and args.action in ("say", "reply"))
+        if posts and args.read_only:
+            raise comm.CommError("This view is read-only: only the user posts on the board.")
+        words = getattr(args, "text", None) or getattr(args, "rest", None) or []
+        text = sys.stdin.read() if posts and words == ["-"] else " ".join(words)
         if args.cmd == "board":
             if not args.target:
                 print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd))
@@ -435,7 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action == "report":
                 print(board_report(args.cwd, args.target, args.team_cmd))
             elif args.action in ("say", "reply"):
-                print(board_reply(args.cwd, args.target, " ".join(args.rest), args.sender, args.board_cmd))
+                print(board_reply(args.cwd, args.target, text, args.sender, args.board_cmd))
             elif args.action:
                 raise comm.CommError(f"Unknown board action '{_clean(args.action)}'. "
                                      "Use `diff`, `report` or `say <msg>`.")
@@ -444,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "diff":
             print(board_diff(args.cwd, args.target))
         elif args.cmd == "say":
-            print(board_reply(args.cwd, args.target, " ".join(args.text), args.sender, args.board_cmd))
+            print(board_reply(args.cwd, args.target, text, args.sender, args.board_cmd))
         elif args.cmd == "team":
             print(team_view(args.cwd, args.host, args.team_cmd))
         return 0

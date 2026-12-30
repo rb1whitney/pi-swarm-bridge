@@ -7,7 +7,7 @@ import { test } from "node:test";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
 
-import { type FindProject, findProject } from "../extensions/core.ts";
+import { clean, type FindProject, findProject } from "../extensions/core.ts";
 import { createExtension } from "../extensions/index.ts";
 import { DONE, FAILED, LESSON, load, PLANNED, RUN } from "./fake-pi.ts";
 
@@ -249,7 +249,15 @@ test("swarm_read and swarm_post enforce safety guards", async () => {
 	await assert.rejects(() => tools.get("swarm_post").execute("1", { topic: "fix-login-1", to: ["all"], type: "reply", body: "hi" }, undefined, undefined, ctx), /only the user/);
 	await tools.get("swarm_post").execute("2", { topic: "notes", to: ["agy"], type: "reply", body: "hello" }, undefined, undefined, ctx);
 	assert.equal(seen.comms.length, 1);
+	// Started since the last look, for example in another terminal.
+	seen.runs = [PLANNED, { ...PLANNED, topic: "notes" }];
+	await assert.rejects(() => tools.get("swarm_post").execute("3", { topic: "notes", to: ["agy"], type: "reply", body: "hi" }, undefined, undefined, ctx), /only the user/);
+	assert.equal(seen.comms.length, 1);
 	close();
+});
+
+test("text is drawn without characters that hide or reorder it", () => {
+	assert.equal(clean("a\u009bb\u202ec\u2066d\u200be\u{e0041}f\ng"), "abcdef\ng");
 });
 
 test("a report is drawn from the board, and /swarm report only points there", async () => {

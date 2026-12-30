@@ -13,7 +13,7 @@ flowchart TB
     Lead["Lead: proposes, then writes the plan"]
     Builder["Builder: edits files in the worktree"]
     Reviewer["Reviewer: checks the plan and the diff"]
-    Omni["Omnigent server, optional: keeps agent sessions alive"]
+    Omni["Omnigent server, optional: keeps the builder's session alive"]
     View["pi: the plan, the discussion and the diff"]
 
     You -->|"1. problem"| Flow
@@ -22,9 +22,7 @@ flowchart TB
     Flow --> Builder
     Flow --> Reviewer
     Flow -.->|"--omnigent"| Omni
-    Omni -.-> Lead
     Omni -.-> Builder
-    Omni -.-> Reviewer
     Lead -->|"read only"| Tree
     Reviewer -->|"read only"| Tree
     Builder -->|"edits, after you approve"| Tree
@@ -46,8 +44,9 @@ flowchart TB
    files, uncommitted. `discard` removes the worktree and its branch.
 
 Each agent turn is a separate one-shot command, such as `claude -p` or `pi -p`, and the whole thread so far is part of
-its prompt. No session has to stay alive. With `--omnigent`, turns go to sessions on a local
-[Omnigent](https://github.com/omnigent-ai) server instead, which keep their memory between turns.
+its prompt. No session has to stay alive. With `--omnigent`, which is experimental, the turns that build
+go to a session on a local [Omnigent](https://github.com/omnigent-ai/omnigent) server, which keeps its memory between them.
+Turns that only read, runs across several repositories, and every turn of agy and Codex stay direct commands.
 
 ## Who does what
 

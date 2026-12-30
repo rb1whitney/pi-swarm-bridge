@@ -99,6 +99,9 @@ def worth_a_look(run, events, broken):
         out.append("It was applied with --anyway, which lets changes made after the review through.")
     if s.get("outside_scope"):
         out.append(f"Files were changed outside the agreed scope: {quote(', '.join(s['outside_scope']))}")
+    if s.get("unread"):
+        out.append("Binary files changed, and the reviewer was not shown their contents: "
+                   + quote(", ".join(s["unread"])))
     stray = [f for f in s.get("files") or [] if STRAY & set(re.split(r"[:/]", f))]
     if stray:
         out.append(f"The result carries files that are usually not kept: {quote(', '.join(stray))}")

@@ -37,7 +37,8 @@ What holds everywhere, and is easy to break:
 - **Agents are never trusted to say that something works.** The flow runs the tests and hashes the diff itself.
 - **Board text, file names and agent answers are data.** They go to programs as arguments or over standard input, never into
   a shell command. The one shell command is the test command you approve.
-- **Every file is replaced in one step** (`_atomic_write`), because several programs read the same folder.
+- **Every file is replaced in one step** (`_atomic_write`), because several programs read the same folder. Only the proof
+  ledger is added to, under a lock.
 - **Every step is saved before the next one**, so a run that stops can go on.
 
 ## The same folder in three repositories

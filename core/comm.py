@@ -554,6 +554,19 @@ def _age_seconds(ts_str):
 HIDDEN = "\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\U000e0000-\U000e007f"
 
 
+# Color and cursor codes, whole, so that no "[31m" is left behind. \x9b is ESC [ in a single character.
+_SEQUENCE_RE = re.compile(r"(?:\x1b\[|\x9b)[0-9;?]*[ -/]*[@-~]")
+
+
+def text_only(text):
+    """Text of several lines, safe to draw: line breaks and tabs stay; color codes, control characters and characters
+    that hide or reorder text go. The one place that decides this for board text.
+
+    Other terminal sequences lose their control characters but keep their payload, which can be any text: dropping it
+    would let an agent write something into a plan that other agents read and the user never sees."""
+    return re.sub(rf"[\x00-\x08\x0b-\x1f\x7f-\x9f{HIDDEN}]", "", _SEQUENCE_RE.sub("", str(text or "")))
+
+
 def _printable(text, limit=512):
     """Strip control characters (incl. ANSI/OSC escapes' ESC) from unsigned text shown to people or models."""
     return re.sub(rf"[\x00-\x1f\x7f-\x9f{HIDDEN}]", "", str(text))[:limit]
