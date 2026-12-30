@@ -25,6 +25,12 @@ logins. Knowing what that means helps you decide what to give it.
   own sandbox: read-only while it talks, and the worktree and temporary folders while it builds. Rules you
   saved for Codex are ignored there, because they could step outside the sandbox. Tool servers from your Codex settings
   stay on. The test command runs the code the builder wrote as you, without any sandbox. Run solves only in repositories and with agents you trust.
+- **What the reviewer did not see is named.** Binary files are listed in the result, because their contents are not in the
+  diff that the reviewer reads. A link that leads out of the repository stops `apply` until you add `--anyway`.
+- **Installed packages are shared with the worktree.** `node_modules`, `.venv` and `venv` are linked, not copied, so that tests
+  can run. A build or a test that changes installed packages changes yours.
+- **With `--omnigent`, building turns run in a session of your Omnigent server.** What that session may do beyond editing files
+  is up to Omnigent and its settings, and can include a shell.
 - **The problem you type is passed as data**, never inside a shell command. Claude and Codex get it over standard input.
   pi and agy only take it as an argument, which other accounts on the same computer may see while the turn runs.
 - **The board is plain text on your disk**, in `.agent/comm` of the repository (ignored by git). Do not paste secrets into

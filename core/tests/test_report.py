@@ -49,6 +49,7 @@ class ReportTest(Sandbox):
 
     def test_a_clean_run_raises_nothing(self):
         self.finish(review="PASS", late="AGREE")
+        self.edit(unread=[])
         self.assertIn("Nothing stands out", self.section("Worth a look"))
         evidence = self.section("Evidence")
         self.assertIn("exit 0 on the final diff", evidence)

@@ -43,6 +43,7 @@ def take(source):
 
 
 def main():
+    """Check this folder against its manifest, or write the manifest, copy from another folder or compare with one."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--from", dest="source", type=Path)
     ap.add_argument("--same-as", action="append", default=[], type=Path)

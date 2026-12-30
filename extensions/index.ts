@@ -62,6 +62,10 @@ const listed = (list: Run[]) => list.slice(0, 9).map((r) => `  ${r.topic}  ${r.l
 const which = (list: Run[], command: string) =>
 	`Which one? Nothing was changed. Add the name, as in /swarm ${command} ${list[0]!.topic}\n${listed(list)}`;
 
+/**
+ * The whole extension. The core and the folder lookup are passed in, so tests can run it without agents or Python.
+ * Commands act as the user; the three tools for the model can only read, post under pi's own name and wait.
+ */
 export function createExtension(core: Core = realCore, find: FindProject = findProject) {
 	return function swarmBridge(pi: ExtensionAPI): void {
 		// Agents that a solve starts load this extension too; there it would only get in the way.
@@ -472,10 +476,9 @@ export function createExtension(core: Core = realCore, find: FindProject = findP
 		const commArgs = (...args: string[]) => ["--root", root, ...args];
 		const plainTopic = async (ctx: ExtensionContext, topic: string) => {
 			if (!TOPIC.test(topic)) throw new Error("not a topic name");
-			if (!root) {
-				const problem = await refresh(ctx);
-				if (problem) throw new Error(problem);
-			}
+			// Read again every time: a solve may have started since, also from another terminal.
+			const problem = await refresh(ctx);
+			if (problem) throw new Error(problem);
 			if (runs.some((r) => r.topic === topic)) throw new Error(`'${topic}' is a solve; only the user adds to it, with /swarm say.`);
 		};
 

@@ -271,6 +271,7 @@ def _resolve_repos(where, repo_args):
 
 
 def cmd_solve(args):
+    """Start a run on a problem in the user's words, read from stdin when it is `-`."""
     problem = sys.stdin.read() if args.problem == ["-"] else " ".join(args.problem)
     if not problem.strip():
         raise comm.CommError('What would you like to solve? Example: solve "the login page logs people out"')
@@ -310,6 +311,10 @@ def ensure_worktree(run):
 
 
 def start(problem, top, root, args, extra_tops=()):
+    """Create a run: its topic, its worktrees and its record. No agent has been asked anything yet.
+
+    When the user still has to pick a team, the run stays in the phase `asking` and has no worktree yet. When
+    one of several worktrees cannot be made, those already made are removed again."""
     all_tops = [top, *extra_tops]
     multi = len(all_tops) > 1
     bases = {}
@@ -500,7 +505,8 @@ def go(run, args):
 @contextlib.contextmanager
 def working_on(topic):
     """The lock keeps two builds out of one worktree and tells others which process to stop."""
-    lock = open(_path(topic).with_suffix(".lock"), "a+", encoding="utf-8")  # noqa: SIM115
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW
+    lock = os.fdopen(os.open(_path(topic).with_suffix(".lock"), flags, 0o600), "a+", encoding="utf-8")
     with lock:
         for attempt in range(10):
             try:
@@ -527,6 +533,9 @@ def working_on(topic):
 
 
 def advance(topic, ask=False):
+    """Carry a run to the next point where the user is needed. `go` runs this here or in the background.
+
+    Any failure or cancel is saved on the run and posted, so a background run never just goes quiet."""
     with working_on(topic):
         run = load(topic, out=lambda text: print(text, flush=True))
         try:
@@ -566,6 +575,7 @@ def advance(topic, ask=False):
 
 
 def cmd_approve(args):
+    """Build the plan. A build that failed or was cancelled can be approved again and continues from its files."""
     run = pick(args, ("planned", "failed", "cancelled"), "waiting for approval")
     if is_running(run.s):
         raise comm.CommError(f"'{run.topic}' is already running.")
@@ -585,6 +595,7 @@ def cmd_approve(args):
 
 
 def cmd_answer(args):
+    """Take the user's answer: who should work on it, or what the lead asked before planning."""
     run, text = _topic_and_text(args, ("asking",), "waiting for an answer")
     if not text and run.s.get("choosing"):
         raise comm.CommError("Say who should work on it: a number, none, preset, or team.")
@@ -663,6 +674,8 @@ def cmd_retro(args):
 
 
 def cmd_change(args):
+    """Send a plan or a result back with the user's words. A plan is rewritten; a result is built and reviewed
+    again."""
     run, text = _topic_and_text(args, ("planned", "done"), "ready to change")
     if not text:
         raise comm.CommError("Say what to change.")
@@ -683,6 +696,7 @@ def cmd_change(args):
 
 
 def cmd_say(args):
+    """Add a remark for agents at work. It interrupts nobody: they read it on their next turn."""
     run, text = _topic_and_text(args, ("discussing", "revising", "building", "asking", "planned"),
                                 "active", running_ok=True)
     if not text:
@@ -694,6 +708,7 @@ def cmd_say(args):
 
 
 def cmd_cancel(args):
+    """Stop a running solve and wait until it has. Its files and its record stay, so it can be approved again."""
     if args.topic:
         topics = [load(args.topic).topic]
     else:
@@ -767,6 +782,7 @@ def cmd_proof(args):
 
 
 def cmd_diff(args):
+    """Print the result: from the worktree while there is one, otherwise from the saved patch."""
     run = pick(args, ("done",), "finished")
     if Path(run.s["worktree"]).is_dir():
         text = run.diff()
@@ -779,7 +795,30 @@ def cmd_diff(args):
     return 0
 
 
+def refuse_links(run, args):
+    found = run.links_out()
+    if found and not args.anyway:
+        raise comm.CommError(
+            f"The result has links that lead out of the repository: {', '.join(comm._printable(f) for f in found)}. "
+            f"Nothing was applied. If that is what you want: {run.hint('apply')} --anyway")
+
+
+def take_back(entries):
+    """Undo the repositories already applied when a later one failed, and say in words where that leaves the user."""
+    left = [e for e in reversed(entries)
+            if subprocess.run(["git", "apply", "-R", "--whitespace=nowarn", e["patch"]], cwd=e["repo"],
+                              capture_output=True).returncode != 0]
+    if left:
+        return "Still applied, undo by hand: " + "; ".join(f"git -C {e['repo']} apply -R {e['patch']}" for e in left)
+    return "Nothing is left applied in the other repositories." if entries else "Nothing was applied."
+
+
 def cmd_apply(args):
+    """Put the reviewed diff into the user's files, uncommitted, and print how to undo it.
+
+    Refuses when files changed after the review or a link leads out of the repository, unless `--anyway`. The
+    ledger gets the hash of what was applied beside the hash of what was reviewed. Across several repositories every
+    patch is tried first, and should one still fail, those already applied are taken back."""
     run = pick(args, ("done",), "finished")
     if run.s["phase"] != "done" or is_running(run.s):
         raise comm.CommError(f"'{run.topic}' is {LABELS[run.s['phase']]}; only a finished result can be applied.")
@@ -793,8 +832,9 @@ def cmd_apply(args):
                     f"Files changed after the review: {', '.join(changed)}. Nothing was applied. To have the change "
                     f"checked and reviewed: {run.hint('change')} <what you changed>. To apply it as it is: "
                     f"{run.hint('apply')} --anyway")
-            # The user chose to keep their own edits, so the stored patch must be what gets applied.
-            comm._atomic_write(Path(run.s["patch"]), diff)
+        refuse_links(run, args)
+        # Written again every time: what is applied must be what was just compared, not what the file held.
+        comm._atomic_write(Path(run.s["patch"]), diff)
         r = subprocess.run(["git", "apply", "--whitespace=nowarn", run.s["patch"]], cwd=run.s["repo"],
                            capture_output=True, text=True)
         if r.returncode != 0:
@@ -805,7 +845,8 @@ def cmd_apply(args):
         run._record_proof(
             "apply", flow.USER,
             anyway=bool(args.anyway),
-            diff_sha256=run.s.get("fingerprint"),
+            diff_sha256=run.fingerprint(diff),
+            reviewed_sha256=run.s.get("fingerprint"),
             detail=f"applied anyway={bool(args.anyway)}",
         )
         cleanup(run)
@@ -815,7 +856,8 @@ def cmd_apply(args):
             print(f"\n{run.lesson_text()}")
         return 0
     # Multi-repo: validate fingerprints and `git apply --check` across ALL repos before applying ANY.
-    to_apply = []
+    refuse_links(run, args)
+    to_apply, applied_sha = [], {}
     for entry in run.repos:
         r_diff = run._repo_diff(entry)
         if not r_diff.strip():
@@ -829,7 +871,8 @@ def cmd_apply(args):
                 raise comm.CommError(
                     f"[{entry['name']}] Files changed after the review: {', '.join(changed)}. Nothing was applied. "
                     f"To apply as is: {run.hint('apply')} --anyway")
-            comm._atomic_write(r_patch, r_diff)
+        comm._atomic_write(r_patch, r_diff)
+        applied_sha[entry["name"]] = run.fingerprint(r_diff)
         chk = subprocess.run(["git", "apply", "--check", "--whitespace=nowarn", str(r_patch)],
                              cwd=entry["repo"], capture_output=True, text=True)
         if chk.returncode != 0:
@@ -842,8 +885,8 @@ def cmd_apply(args):
         r = subprocess.run(["git", "apply", "--whitespace=nowarn", entry["patch"]], cwd=entry["repo"],
                            capture_output=True, text=True)
         if r.returncode != 0:
-            raise comm.CommError(
-                f"[{entry['name']}] Failed to apply: {comm._printable(r.stderr.strip())}.")
+            raise comm.CommError(f"[{entry['name']}] Failed to apply: {comm._printable(r.stderr.strip())}. "
+                                 + take_back(to_apply[:to_apply.index(entry)]))
         applied_lines.append(
             f"Applied to {entry['repo']}, not committed: {', '.join(entry.get('files') or [])}\n"
             f"Undo: git -C {entry['repo']} apply -R {entry['patch']}"
@@ -852,7 +895,8 @@ def cmd_apply(args):
     run._record_proof(
         "apply", flow.USER,
         anyway=bool(args.anyway),
-        repos=[{"name": e["name"], "diff_sha256": e.get("fingerprint")} for e in to_apply],
+        repos=[{"name": e["name"], "diff_sha256": applied_sha[e["name"]], "reviewed_sha256": e.get("fingerprint")}
+               for e in to_apply],
         detail=f"applied repos={len(to_apply)} anyway={bool(args.anyway)}",
     )
     cleanup(run)
@@ -880,6 +924,7 @@ def cleanup(run):
 
 
 def cmd_discard(args):
+    """Drop a run with its worktree and branch. The last patch and the discussion stay."""
     run = pick(args, ("asking", "planned", "done", "failed", "cancelled"), "open to discard")
     if is_running(run.s):
         raise comm.CommError(f"'{run.topic}' is working; cancel it first.")
@@ -900,6 +945,7 @@ def ago(seconds):
 
 
 def cmd_status(args):
+    """List the runs of this board, unfinished ones first. With `--json`, what the plugins draw from."""
     root = env.board_root(args.cwd)
     if args.topic:
         found = [load(args.topic).s]
@@ -991,6 +1037,7 @@ def topics(root):
 
 
 def cmd_board(args):
+    """List the topics, or print the trusted posts of one. Escape sequences are removed from what is printed."""
     root = env.board_root(args.cwd)
     if not args.topic:
         found = topics(root)
@@ -1022,6 +1069,7 @@ def _print_presets():
 
 
 def cmd_team(args):
+    """Show the regular team, set it, or manage presets. Models an agent does not list are refused before saving."""
     parts = [p for p in (args.team or []) if p]
     if parts:
         sub = parts[0].lower()
@@ -1077,6 +1125,7 @@ def cmd_team(args):
 
 
 def cmd_stats(args):
+    """How the agents have done so far, from the records on this machine."""
     root = env.board_root(args.cwd)
     states, text = record.report(runs(root, everywhere=not args.here), args.demos)
     if args.json:
@@ -1087,6 +1136,7 @@ def cmd_stats(args):
 
 
 def cmd_capabilities(args):
+    """The models each installed agent offers. Agents are asked side by side, because some take seconds."""
     kinds = [args.agent] if args.agent else env.installed()
     if args.agent and not shutil.which(args.agent):
         raise comm.CommError(f"{args.agent} is not on PATH.")
@@ -1121,6 +1171,7 @@ def try_team(text, host):
 
 
 def cmd_doctor(args):
+    """Check the setup and return 1 if something must be fixed. `--live` also gives each agent one small paid turn."""
     found = env.doctor(args.cwd, args.host, args.team)
     if args.live:
         found += try_team(args.team, args.host)
@@ -1153,12 +1204,14 @@ def cmd_demo(args):
 
 
 def cmd_sign(_args):
+    """Make the signing key. From then on unsigned posts, old ones included, are ignored on every board here."""
     print(f"Made a signing key: {comm.keygen()}\nFrom now on posts without a valid signature are ignored on every "
           "board of this machine, including older unsigned ones.")
     return 0
 
 
 def parser():
+    """Every command with its options. Help texts here are what `--help` and the READMEs rely on."""
     ap = argparse.ArgumentParser(prog="swarm.py", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=VERSION)
@@ -1252,6 +1305,7 @@ def parser():
 
 
 def main(argv=None):
+    """Parse, run one command and turn expected errors into one line on stderr: exit 1, or 130 when interrupted."""
     ap = parser()
     args, rest = ap.parse_known_args(argv)
     # Older Pythons give up on free text that follows an option, as in `change t1 --background -`.

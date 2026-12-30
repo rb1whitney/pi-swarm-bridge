@@ -27,9 +27,7 @@ RETRO_SECONDS = 120
 USER = "human"  # the board name the person's own words are posted under
 
 
-def text_only(text):
-    """Agent text for the terminal: keep line breaks, drop escape sequences."""
-    return re.sub(rf"[\x00-\x08\x0b-\x1f\x7f-\x9f{comm.HIDDEN}]", "", text)
+text_only = comm.text_only
 
 
 def verdict(text, words):
@@ -157,6 +155,24 @@ def changed_files(worktree, base):
     return sorted({f for f in tracked + new if f})
 
 
+def links_outside(worktree, names):
+    """Those of `names` that are links leading out of the repository. Applied, they would let a later write or read
+    through the link land somewhere else on the user's disk."""
+    top, found = Path(worktree).resolve(), []
+    for name in names:
+        link = Path(worktree) / name
+        if not link.is_symlink():
+            continue
+        target = os.path.normpath(os.path.join(os.path.dirname(name), os.readlink(link)))
+        try:
+            inside = link.resolve().is_relative_to(top)
+        except (OSError, RuntimeError):  # a loop
+            inside = False
+        if os.path.isabs(target) or target.split(os.sep)[0] == ".." or not inside:
+            found.append(name)
+    return found
+
+
 TEAM_ACTIONS = ("learn", "dismiss", "retro", "capabilities", "doctor", "stats")
 
 
@@ -204,6 +220,11 @@ def _patch_path(state_path, topic, repo_entry, multi):
 
 
 class Flow:
+    """One run, from the problem to a result that waits for the user.
+
+    `s` is the record, saved after every step, so a stopped run can be continued. Each turn is a separate
+    question to one agent, and the answer is posted for it. The flow, not an agent, runs the checks, reads the
+    verdicts and decides what is ready."""
     def __init__(self, state, path, backend, out=print):
         self.s, self.path, self.backend, self.out = state, path, backend, out
         self.root, self.work = Path(state["root"]), Path(state["worktree"])
@@ -296,6 +317,11 @@ class Flow:
         self.save()
 
     def ask(self, member, task, extra="", write=False, job="talk"):
+        """Give one agent one turn and return its answer; the caller posts it.
+
+        The thread is fenced with a random mark that nobody could have written into a post beforehand, so text
+        on the board cannot pose as the end of the discussion or as this prompt. The turn is recorded even when
+        it fails or is cancelled."""
         mark = secrets.token_hex(6)
         extra_dirs = tuple(r["worktree"] for r in self.repos[1:]) if self.multi else ()
         if self.multi:
@@ -371,6 +397,10 @@ class Flow:
     # --- phase 1: agree on a plan ---
 
     def discuss(self):
+        """The lead proposes, the others try to break it, and `settle` turns the outcome into a plan.
+
+        The lead may ask the user questions instead, once per run; the run then stops here until they are
+        answered."""
         others = self.team[1:]
         self.step(f"{self.lead['name']} reads the code and proposes a solution")
         task = ("Read the relevant code and propose a solution in under 250 words: cause with file and line, the "
@@ -460,6 +490,8 @@ class Flow:
                     f"the user the plan; only the user approves it, with: {self.hint('approve')}")
 
     def plan_text(self):
+        """The plan as the user reads it before approving: open objections, and the exact command that will test
+        it."""
         lines = [f"PLAN for {self.topic}", "", text_only(self.s["plan"]), ""]
         lines += [f"Still objects, {n}: {text_only(t)}\n" for n, t in self.s["objections"].items()]
         split = self.s.get("split") or []
@@ -481,8 +513,7 @@ class Flow:
     def _repo_diff(self, entry, binary=True):
         work = Path(entry["worktree"])
         env.git(work, "add", "-N", "--", ".")
-        noise = entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
-        spec = [f":(exclude,literal){f}" for f in noise]
+        spec = [f":(exclude,literal){f}" for f in self.noise_of(entry)]
         return env.git(work, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
                        "--dst-prefix=b/", *(["--binary"] if binary else []), entry["base"], "--", ".", *spec)
 
@@ -497,6 +528,30 @@ class Flow:
                 parts.append(f"=== {entry['name']} ===\n{d}")
         return "\n".join(parts)
 
+    def noise_of(self, entry):
+        return entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
+
+    def unread(self):
+        """Changed binary files. The text diff only says that they differ, so the reviewer is told which they are."""
+        found = []
+        for entry in self.repos:
+            spec = [f":(exclude,literal){f}" for f in self.noise_of(entry)]
+            rows = env.git(entry["worktree"], "diff", "--numstat", "--no-renames", "--no-ext-diff", "--no-textconv",
+                           "-z", entry["base"], "--", ".", *spec)
+            names = [row.split("\t", 2)[2] for row in rows.split("\0") if row.startswith("-\t-\t")]
+            found += [f"{entry['name']}:{n}" if self.multi else n for n in names]
+        return found
+
+    def links_out(self):
+        """Links in the result that lead out of their repository."""
+        found = []
+        for entry in self.repos:
+            if Path(entry["worktree"]).is_dir():
+                names = [f for f in changed_files(entry["worktree"], entry["base"]) if f not in self.noise_of(entry)]
+                bad = links_outside(entry["worktree"], names)
+                found += [f"{entry['name']}:{n}" if self.multi else n for n in bad]
+        return found
+
     def untracked(self, work=None):
         out = env.git(work or self.work, "ls-files", "--others", "--exclude-standard", "-z")
         return {f for f in out.split("\0") if f}
@@ -506,6 +561,10 @@ class Flow:
         return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
     def _run_repo_check(self, entry, stage="attempt", attempt=None, diff_sha256=None):
+        """Run one repository's test command in its worktree: (exit code or None, report for the agents).
+
+        The command goes through a shell because it is one the user can type and has approved with the plan. It
+        is not sandboxed. Files it creates are noted as noise, so test leftovers do not end up in the diff."""
         check = entry.get("check")
         if not check:
             return None, f"No check command for {entry['name']}."
@@ -591,6 +650,18 @@ class Flow:
             self._record_proof("scope_violation", "swarm", files=outside, detail=msg[:120])
 
     def build(self):
+        """Build, test and review, up to MAX_FIXES more times, then leave the result for the user.
+
+        What makes the outcome worth trusting:
+        - The tests also run once before any change, so an old failure is not blamed on the builder.
+        - The diff is hashed before the tests, after them and after the review. A review during which files
+          changed is void.
+        - A PASS that marks a requirement as not met counts as CHANGES, and a PASS over failing tests is sent
+          back.
+        - The last attempt can still end without a pass. The result is then kept, marked as needing attention.
+
+        Raises CommError when the builder changed nothing. The result is saved before the retro, which can fail
+        harmlessly."""
         builder, reviewer = self.builder["name"], self.reviewer["name"]
         request = self.s.pop("request", None)
         sent_back = ("The user looked at the result and sent it back." if request else
@@ -646,6 +717,7 @@ class Flow:
                     attempt=attempt, detail=f"check mutated tracked files ({pre_mark[:12]}->{mark[:12]})",
                 )
             self.post("swarm", "reply", f"Check run {attempt} on diff {mark[:12]}: {report}")
+            unread = self.unread()
             self.step(f"{reviewer} reviews the diff{again}")
             review = self.ask(self.reviewer, (
                 "Review the diff against the user's request, the plan and the user's posts. First line: PASS or "
@@ -656,7 +728,9 @@ class Flow:
                 "for a real defect, an unmet requirement, a missed part of the plan or a failing check caused by the "
                 "diff; list each with file and line. Put minor remarks at the end."),
                 f"\nTHE USER'S REQUEST, WORD FOR WORD\n{self.brief()}\n\nDIFF\n{readable[:DIFF_CHARS]}"
-                + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else ""),
+                + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else "")
+                + (f"\n[binary files, contents not shown: {', '.join(comm._printable(f) for f in unread)}. Say whether "
+                   "the request needs each of them; one that it does not need is a defect]" if unread else ""),
                 job="review")
             self.post(reviewer, "reply", review)
             result = verdict(review, ("PASS", "CHANGES"))
@@ -696,7 +770,7 @@ class Flow:
                                                   "unmet": sum(not r["met"] for r in requirements)}]
             extra_state = {"repos": self.repos} if self.multi else {}
             self.save(rounds=rounds, check_exit=code, review=result, attempts=attempt, patch=str(patch),
-                      fingerprint=mark, requirements=requirements, files=all_files, **extra_state)
+                      fingerprint=mark, requirements=requirements, files=all_files, unread=unread, **extra_state)
             req_summary = [
                 {"met": bool(r["met"]), "text": str(r.get("text") or "")[:120]}
                 for r in requirements
@@ -773,6 +847,8 @@ class Flow:
         )
 
     def summary(self):
+        """The result in a few lines, beginning with READY or NEEDS YOUR ATTENTION, and naming what was not
+        reviewed."""
         s = self.s
         check = "not run, there was no check command" if s["check_exit"] is None else (
             "passed" if s["check_exit"] == 0 else f"FAILED with exit {s['check_exit']}")
@@ -796,6 +872,11 @@ class Flow:
         if s.get("outside_scope"):
             lines.append("- Parallel build edited files outside SPLIT scopes: "
                          + ", ".join(comm._printable(f) for f in s["outside_scope"][:10]))
+        for names, what in ((s.get("unread"), "Binary, so the contents were not shown to the reviewer"),
+                            (self.links_out(), "Links that lead out of the repository; applying them takes --anyway")):
+            if names:
+                lines.append(f"- {what}: {', '.join(comm._printable(f) for f in names[:10])}"
+                             + (f" and {len(names) - 10} more" if len(names) > 10 else ""))
         lines += [f"- Still objects to the plan: {n}" for n in s["objections"]]
         lines += [f"- See it:  {self.hint('diff')}", f"- Keep it: {self.hint('apply')}",
                   f"- Change it: {self.hint('change')} <what to change>", f"- Drop it: {self.hint('discard')}",

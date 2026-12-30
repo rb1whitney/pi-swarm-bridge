@@ -53,6 +53,7 @@ def read_ledger(run):
 
 
 def evidence(run, events, broken):
+    """Table rows from the ledger. A ledger that does not verify proves nothing, so then none of it is shown."""
     s = run.s
     if events is None:
         code = s.get("check_exit")
@@ -78,6 +79,8 @@ def evidence(run, events, broken):
 
 
 def worth_a_look(run, events, broken):
+    """What a green result can hide, as facts from the record: failed or missing tests, an open review, stray
+    files."""
     s, out = run.s, []
     built = s["phase"] in ("done", "applied")
     if broken:
@@ -96,6 +99,9 @@ def worth_a_look(run, events, broken):
         out.append("It was applied with --anyway, which lets changes made after the review through.")
     if s.get("outside_scope"):
         out.append(f"Files were changed outside the agreed scope: {quote(', '.join(s['outside_scope']))}")
+    if s.get("unread"):
+        out.append("Binary files changed, and the reviewer was not shown their contents: "
+                   + quote(", ".join(s["unread"])))
     stray = [f for f in s.get("files") or [] if STRAY & set(re.split(r"[:/]", f))]
     if stray:
         out.append(f"The result carries files that are usually not kept: {quote(', '.join(stray))}")
@@ -130,6 +136,7 @@ def disputed(run, posts):
 
 
 def sent_back(run, posts):
+    """What the reviews found unmet. The same finding in several rounds is one line that says so."""
     out, reviewer = [], run.reviewer["name"] if run.reviewer else None
     reviews = [m for m in posts if m["from"] == reviewer and flow.verdict(m["body"], ("PASS", "CHANGES"))]
     needs = {}  # a requirement that several reviews found unmet, by its words -> (newest reason, posts)
@@ -175,6 +182,7 @@ def lesson(run):
 
 
 def render(run, label):
+    """The whole page. Section order is by what the reader should see first, not by when it happened."""
     key = comm.board_key(run.root)
     tdir = comm._topic_dir(run.root, run.topic)
     posts = [m for m in comm.messages(tdir) if comm.trusted(key, m)] if tdir.is_dir() else []

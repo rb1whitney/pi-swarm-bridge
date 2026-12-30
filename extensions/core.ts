@@ -45,6 +45,7 @@ export type Answer = { ok: boolean; out: string; err: string };
 /** Runs core/swarm.py, core/comm.py, or core/render.py with these arguments. Tests put a fake in its place. */
 export type Core = (args: string[], cwd: string, stdin?: string, script?: "swarm" | "comm" | "render") => Promise<Answer>;
 
+/** Runs a core script without a shell, so no argument can become a command. Never rejects; `err` is one line for the user. */
 export const swarm: Core = (args, cwd, stdin, script = "swarm") =>
 	new Promise((resolve) => {
 		const path = fileURLToPath(new URL(`../core/${script}.py`, import.meta.url));
@@ -90,9 +91,9 @@ export function isOver(run: Run): boolean {
 	return run.phase === "applied" || run.phase === "discarded";
 }
 
-/** Agent text, safe to draw: line breaks stay, escape sequences go. */
+/** Agent text, safe to draw: line breaks stay; control characters and those that hide or reorder text go, as in core/comm.py. */
 export function clean(text: string): string {
-	return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "").replaceAll("\t", "    ");
+	return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\u{e0000}-\u{e007f}]/gu, "").replaceAll("\t", "    ");
 }
 
 export function oneLine(text: string, limit: number): string {

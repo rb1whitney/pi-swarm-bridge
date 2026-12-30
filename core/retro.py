@@ -56,6 +56,8 @@ def kept(repo):
 
 
 def keep(who, text, repo):
+    """Add a lesson to its file and return the file. The same lesson is not added twice, and a full file is
+    refused: every agent reads all of it on every turn."""
     where = path(who, repo)
     have = read(where)
     if (who, text) in have:

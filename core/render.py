@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import comm  # noqa: E402
 import env  # noqa: E402
+import flow  # noqa: E402
 import retro  # noqa: E402
 import swarm  # noqa: E402
 
@@ -21,13 +22,8 @@ PLAN_LIMIT = 6_000
 DIFF_LIMIT = 40_000
 POST_BODY_LIMIT = 400
 DEFAULT_POSTS = 8
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
-
-def _clean(text: str) -> str:
-    """Strip ANSI escapes and non-printable control characters except newlines/tabs."""
-    s = _ANSI_RE.sub("", str(text or ""))
-    return "".join(ch for ch in s if ch in "\n\t" or (ord(ch) >= 32 and ord(ch) != 127))
+_clean = comm.text_only
 
 
 def _cell(text: str, limit: int = 40) -> str:
@@ -44,6 +40,7 @@ def _fence(text: str, lang: str = "") -> str:
 
 
 def _ago(ts: float | str | None, now: float | None = None) -> str:
+    """A time as people say it, such as "5m ago". An ISO time from a post is only shortened."""
     if not ts:
         return "-"
     now = time.time() if now is None else now
@@ -163,7 +160,9 @@ def board_list(
     swarm_cmd: str = "/swarm",
     team_cmd: str = "/swarm-team",
     limit: int = 10,
+    read_only: bool = False,
 ) -> str:
+    """The board as a table of runs and plain topics, with the next command for what waits on the user."""
     items = board_items(cwd)
     if not items:
         return (
@@ -199,7 +198,7 @@ def board_list(
     if waiting:
         lines.extend(["", f"Lessons waiting for your answer: {', '.join(waiting[:5])}"])
     footer = (f"Open: `{board_cmd} 1` | Diff: `{board_cmd} 1 diff` | Report: `{board_cmd} 1 report` | "
-              f"Reply: `{board_cmd} 1 say <msg>`")
+              + (f"Reply: `{swarm_cmd}`" if read_only else f"Reply: `{board_cmd} 1 say <msg>`"))
     if len(shown) < len(items):
         footer += f" | All: `{board_cmd} all`"
     lines.extend(["", footer])
@@ -207,6 +206,7 @@ def board_list(
 
 
 def _format_posts(root: Path, topic: str, limit: int = DEFAULT_POSTS) -> tuple[int, list[str]]:
+    """(number of trusted posts, the newest ones as one line each)."""
     tdir = comm._topic_dir(root, topic)
     if not tdir.is_dir():
         return 0, []
@@ -226,7 +226,12 @@ def _format_posts(root: Path, topic: str, limit: int = DEFAULT_POSTS) -> tuple[i
     return total, out
 
 
-def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str) -> str:
+def _say_hint(idx: int, board_cmd: str, swarm_cmd: str, read_only: bool) -> str:
+    return f"Reply: `{swarm_cmd}`" if read_only else f"`{board_cmd} {idx} say <msg>`"
+
+
+def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str, read_only: bool = False) -> str:
+    """The commands that are possible for this run now. The core decides which; this only words them."""
     hints: list[str] = []
     enabled = {a["id"] for a in info.get("actions", []) if a.get("enabled")}
     if "approve" in enabled:
@@ -242,7 +247,7 @@ def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str) -> str:
     if "change" in enabled:
         hints.append(f"`{swarm_cmd} change {idx} <edits>`")
     if "say" in enabled:
-        hints.append(f"`{board_cmd} {idx} say <msg>`")
+        hints.append(_say_hint(idx, board_cmd, swarm_cmd, read_only))
     if "cancel" in enabled:
         hints.append(f"`{swarm_cmd} cancel {idx}`")
     if "discard" in enabled:
@@ -264,7 +269,9 @@ def board_detail(
     swarm_cmd: str = "/swarm",
     limit: int = DEFAULT_POSTS,
     team_cmd: str = "/swarm-team",
+    read_only: bool = False,
 ) -> str:
+    """One run or topic: where it stands, its newest posts and what the user can do next."""
     it = resolve_target(cwd, selector)
     root = it.get("root") or env.board_root(cwd)
     idx = it["index"]
@@ -308,11 +315,11 @@ def board_detail(
         lines.append(f"\n**Suggested lesson:** {_clean(retro.suggestion(lesson))}")
         lines.append(_lesson_hints(topic, team_cmd))
     if it["is_run"]:
-        actions = _action_hints(it["info"], idx, board_cmd, swarm_cmd)
+        actions = _action_hints(it["info"], idx, board_cmd, swarm_cmd, read_only)
         if actions:
             lines.append(f"\n**Next:** {actions}")
     else:
-        lines.append(f"\n**Reply:** `{board_cmd} {idx} say <msg>`")
+        lines.append(f"\n**Reply:** `{swarm_cmd}`" if read_only else f"\n**Reply:** `{board_cmd} {idx} say <msg>`")
     return "\n".join(lines)
 
 
@@ -345,9 +352,10 @@ def board_reply(
     cwd: str,
     selector: str,
     text: str,
-    sender: str = "user",
+    sender: str = flow.USER,
     board_cmd: str = "/swarm-board",
 ) -> str:
+    """Post one message on a run or topic and show the thread's newest posts. It starts nobody."""
     body = text.strip()
     if not body:
         raise comm.CommError("Reply text is empty.")
@@ -369,6 +377,7 @@ def board_reply(
 
 
 def team_view(cwd: str = ".", host: str | None = None, team_cmd: str = "/swarm-team") -> str:
+    """The regular team, the saved presets and how to change them."""
     saved = env.saved_team()
     presets = env.saved_presets()
     installed = env.installed()
@@ -392,12 +401,14 @@ def team_view(cwd: str = ".", host: str | None = None, team_cmd: str = "/swarm-t
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The command line the three plugins call, each with its own command names for the hints."""
     ap = argparse.ArgumentParser(prog="render.py", description="Pure-inline Markdown renderer for Swarm Bridge")
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--board-cmd", default="/swarm-board")
     ap.add_argument("--swarm-cmd", default="/swarm")
     ap.add_argument("--team-cmd", default="/swarm-team")
-    ap.add_argument("--sender", default="user")
+    ap.add_argument("--sender", default=flow.USER)
+    ap.add_argument("--read-only", action="store_true", help="refuse to post; for a caller that is not the user")
     ap.add_argument("--host", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -417,26 +428,34 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     try:
+        posts = args.cmd == "say" or (args.cmd == "board" and args.action in ("say", "reply"))
+        if posts and args.read_only:
+            raise comm.CommError("This view is read-only: only the user posts on the board.")
+        words = getattr(args, "text", None) or getattr(args, "rest", None) or []
+        text = sys.stdin.read() if posts and words == ["-"] else " ".join(words)
         if args.cmd == "board":
             if not args.target:
-                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd))
+                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd,
+                                 read_only=args.read_only))
             elif args.target == "all" and not args.action:
-                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd, limit=0))
+                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd, limit=0,
+                                 read_only=args.read_only))
             elif args.action == "diff":
                 print(board_diff(args.cwd, args.target))
             elif args.action == "report":
                 print(board_report(args.cwd, args.target, args.team_cmd))
             elif args.action in ("say", "reply"):
-                print(board_reply(args.cwd, args.target, " ".join(args.rest), args.sender, args.board_cmd))
+                print(board_reply(args.cwd, args.target, text, args.sender, args.board_cmd))
             elif args.action:
                 raise comm.CommError(f"Unknown board action '{_clean(args.action)}'. "
                                      "Use `diff`, `report` or `say <msg>`.")
             else:
-                print(board_detail(args.cwd, args.target, args.board_cmd, args.swarm_cmd, team_cmd=args.team_cmd))
+                print(board_detail(args.cwd, args.target, args.board_cmd, args.swarm_cmd, team_cmd=args.team_cmd,
+                                   read_only=args.read_only))
         elif args.cmd == "diff":
             print(board_diff(args.cwd, args.target))
         elif args.cmd == "say":
-            print(board_reply(args.cwd, args.target, " ".join(args.text), args.sender, args.board_cmd))
+            print(board_reply(args.cwd, args.target, text, args.sender, args.board_cmd))
         elif args.cmd == "team":
             print(team_view(args.cwd, args.host, args.team_cmd))
         return 0

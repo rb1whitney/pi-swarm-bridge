@@ -45,17 +45,17 @@ git init -b main && git add . && git commit -m "Expenses"
 Start `pi` in that folder. Check your setup:
 
 ```text
-/swarm doctor
+/swarm-team doctor
 ```
 
 The agents use your own accounts, so each run costs what those agents cost. To keep practice cheap, pick small models. The
 order is lead, builder, reviewer, and the choice is saved for all your repositories:
 
 ```text
-/swarm team claude:haiku,claude:haiku,claude:haiku
+/swarm-team set claude:haiku,claude:haiku,claude:haiku
 ```
 
-`/swarm team auto` forgets it, and the next solve asks who should work on it. A solve also asks when you never set a team.
+`/swarm-team auto` forgets it, and the next solve asks who should work on it. A solve also asks when you never set a team.
 
 ## Workflow 1: fix a bug
 
@@ -172,7 +172,7 @@ do not have to accept it. The board shows it, also after you applied the work, u
 | Drop one you kept | Delete its line in that file | It is gone from the next turn |
 
 Keep a lesson if it would help in other work too. Skip it if it only fits this one change, or if it is wrong: agents follow
-a bad lesson as faithfully as a good one. `/swarm stats` shows whether first builds go better with lessons.
+a bad lesson as faithfully as a good one. `/swarm-team stats` shows whether first builds go better with lessons.
 
 There is no setting that turns the retro off. It takes one short turn, only when a build was sent back.
 
@@ -193,7 +193,7 @@ For the last one, name the check: `--check "terraform fmt -check -recursive && t
 
 ## Clean up
 
-Drop the runs you did not apply: press `x` and then `y`, or type `/swarm discard`. Then delete the practice project:
+Drop the runs you did not apply: type `/swarm discard` twice. Then delete the practice project:
 
 ```sh
 rm -r ~/swarm-practice

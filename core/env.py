@@ -361,12 +361,15 @@ def find_check(top):
     if (top / "go.mod").exists():
         return "go test ./..."
     if any((top / f).exists() for f in ("pyproject.toml", "setup.py", "pytest.ini", "tox.ini", "tests", "test")):
-        # This runs before the user approves anything, so never start a python that came with the repository.
+        # This runs before the user approves anything, so nothing inside the project folder is started, not even a
+        # virtual environment of the user's own: whether it has pytest is read from its files.
         python = next((f"{v}/bin/python" for v in (".venv", "venv")
                        if os.access(top / v / "bin/python", os.X_OK) and not git(top, "ls-files", "--", v).strip()),
                       "python3")
-        has_pytest = subprocess.run([top / python if "/" in python else python, "-c", "import pytest"],
-                                    capture_output=True, cwd="/").returncode == 0
+        if "/" in python:
+            has_pytest = any((top / python).parents[1].glob("lib/python3*/site-packages/pytest"))
+        else:
+            has_pytest = subprocess.run([python, "-c", "import pytest"], capture_output=True, cwd="/").returncode == 0
         uses_pytest = any((top / f).exists() for f in ("pytest.ini", "conftest.py", "tests/conftest.py"))
         if has_pytest:
             return f"{python} -m pytest -q"

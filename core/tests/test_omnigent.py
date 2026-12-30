@@ -52,8 +52,8 @@ class OmnigentTest(unittest.TestCase):
             return 0, json.dumps({"id": sid}), ""
 
         with mock.patch.object(agents, "run", side_effect=create) as run:
-            self.assertEqual(backend.turn(self.member, "one", ".", False), "first answer")
-            self.assertEqual(backend.turn(self.member, "two", ".", False), "second answer")
+            self.assertEqual(backend.turn(self.member, "one", ".", True), "first answer")
+            self.assertEqual(backend.turn(self.member, "two", ".", True), "second answer")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(self.posted[0]["data"]["content"][0]["text"], "two")
         self.assertEqual(backend.sessions, {"claude-lead": sid})
@@ -69,7 +69,7 @@ class OmnigentTest(unittest.TestCase):
         backend = agents.OmnigentBackend(self.url, {"claude-lead": "b" * 32}, poll=0.01)
         with mock.patch.object(agents, "TURN_SECONDS", 0):
             with self.assertRaisesRegex(comm.CommError, "waiting for you.*/c/b"):
-                backend.turn(self.member, "x", ".", False)
+                backend.turn(self.member, "x", ".", True)
 
     def test_only_local_servers(self):
         for url in ("https://example.com", "http://10.0.0.1:6767", "file:///etc/passwd"):
