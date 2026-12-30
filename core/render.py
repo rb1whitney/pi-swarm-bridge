@@ -160,6 +160,7 @@ def board_list(
     swarm_cmd: str = "/swarm",
     team_cmd: str = "/swarm-team",
     limit: int = 10,
+    read_only: bool = False,
 ) -> str:
     """The board as a table of runs and plain topics, with the next command for what waits on the user."""
     items = board_items(cwd)
@@ -197,7 +198,7 @@ def board_list(
     if waiting:
         lines.extend(["", f"Lessons waiting for your answer: {', '.join(waiting[:5])}"])
     footer = (f"Open: `{board_cmd} 1` | Diff: `{board_cmd} 1 diff` | Report: `{board_cmd} 1 report` | "
-              f"Reply: `{board_cmd} 1 say <msg>`")
+              + (f"Reply: `{swarm_cmd}`" if read_only else f"Reply: `{board_cmd} 1 say <msg>`"))
     if len(shown) < len(items):
         footer += f" | All: `{board_cmd} all`"
     lines.extend(["", footer])
@@ -225,7 +226,11 @@ def _format_posts(root: Path, topic: str, limit: int = DEFAULT_POSTS) -> tuple[i
     return total, out
 
 
-def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str) -> str:
+def _say_hint(idx: int, board_cmd: str, swarm_cmd: str, read_only: bool) -> str:
+    return f"Reply: `{swarm_cmd}`" if read_only else f"`{board_cmd} {idx} say <msg>`"
+
+
+def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str, read_only: bool = False) -> str:
     """The commands that are possible for this run now. The core decides which; this only words them."""
     hints: list[str] = []
     enabled = {a["id"] for a in info.get("actions", []) if a.get("enabled")}
@@ -242,7 +247,7 @@ def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str) -> str:
     if "change" in enabled:
         hints.append(f"`{swarm_cmd} change {idx} <edits>`")
     if "say" in enabled:
-        hints.append(f"`{board_cmd} {idx} say <msg>`")
+        hints.append(_say_hint(idx, board_cmd, swarm_cmd, read_only))
     if "cancel" in enabled:
         hints.append(f"`{swarm_cmd} cancel {idx}`")
     if "discard" in enabled:
@@ -264,6 +269,7 @@ def board_detail(
     swarm_cmd: str = "/swarm",
     limit: int = DEFAULT_POSTS,
     team_cmd: str = "/swarm-team",
+    read_only: bool = False,
 ) -> str:
     """One run or topic: where it stands, its newest posts and what the user can do next."""
     it = resolve_target(cwd, selector)
@@ -309,11 +315,11 @@ def board_detail(
         lines.append(f"\n**Suggested lesson:** {_clean(retro.suggestion(lesson))}")
         lines.append(_lesson_hints(topic, team_cmd))
     if it["is_run"]:
-        actions = _action_hints(it["info"], idx, board_cmd, swarm_cmd)
+        actions = _action_hints(it["info"], idx, board_cmd, swarm_cmd, read_only)
         if actions:
             lines.append(f"\n**Next:** {actions}")
     else:
-        lines.append(f"\n**Reply:** `{board_cmd} {idx} say <msg>`")
+        lines.append(f"\n**Reply:** `{swarm_cmd}`" if read_only else f"\n**Reply:** `{board_cmd} {idx} say <msg>`")
     return "\n".join(lines)
 
 
@@ -429,9 +435,11 @@ def main(argv: list[str] | None = None) -> int:
         text = sys.stdin.read() if posts and words == ["-"] else " ".join(words)
         if args.cmd == "board":
             if not args.target:
-                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd))
+                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd,
+                                 read_only=args.read_only))
             elif args.target == "all" and not args.action:
-                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd, limit=0))
+                print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd, limit=0,
+                                 read_only=args.read_only))
             elif args.action == "diff":
                 print(board_diff(args.cwd, args.target))
             elif args.action == "report":
@@ -442,7 +450,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise comm.CommError(f"Unknown board action '{_clean(args.action)}'. "
                                      "Use `diff`, `report` or `say <msg>`.")
             else:
-                print(board_detail(args.cwd, args.target, args.board_cmd, args.swarm_cmd, team_cmd=args.team_cmd))
+                print(board_detail(args.cwd, args.target, args.board_cmd, args.swarm_cmd, team_cmd=args.team_cmd,
+                                   read_only=args.read_only))
         elif args.cmd == "diff":
             print(board_diff(args.cwd, args.target))
         elif args.cmd == "say":

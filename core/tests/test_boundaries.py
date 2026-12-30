@@ -41,6 +41,17 @@ class BoardTest(Sandbox):
         self.assertEqual(self.last()["from"], "agy")
         self.assertEqual(self.call("--read-only", "board", "notes").returncode, 0)
 
+    def test_a_read_only_view_does_not_offer_what_it_refuses(self):
+        self.post()
+        for target in ([], ["notes"]):
+            self.assertIn("say <msg>", self.call("board", *target).stdout)
+            shown = self.call("--read-only", "--swarm-cmd", "/x:swarm", "board", *target).stdout
+            self.assertNotIn("say <msg>", shown)
+            self.assertIn("Reply: `/x:swarm`", shown.replace("**", ""))
+        running = {"actions": [{"id": "say", "enabled": True}]}
+        self.assertIn("/b 1 say <msg>", render._action_hints(running, 1, "/b", "/x:swarm"))
+        self.assertIn("Reply: `/x:swarm`", render._action_hints(running, 1, "/b", "/x:swarm", read_only=True))
+
     def test_a_reply_can_come_from_stdin(self):
         self.post()
         self.assertEqual(self.call("board", "notes", "say", "-", stdin="it's `$(x)`\n").returncode, 0)
