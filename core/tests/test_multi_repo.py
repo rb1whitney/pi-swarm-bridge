@@ -74,7 +74,7 @@ class CliAddDirTest(unittest.TestCase):
 class MultiRepoTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="swarm-multi-")
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()  # macOS: /var is a link to /private/var
         self.repo_a = _init_repo(self.base / "repo-a", "app.txt", "orig-app\n")
         self.repo_b = _init_repo(self.base / "repo-b", "lib.txt", "orig-lib\n")
         self.home = self.base / "home"

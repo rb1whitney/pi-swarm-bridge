@@ -78,10 +78,11 @@ bug fix to several runs at once.
 | `/swarm answer <text>` | Say who should work on it, or answer what the agents asked |
 | `/swarm-board [all\|#\|topic]` | Print the board list or drill into a run/thread inline |
 | `/swarm-board <#\|topic> diff` | Print a run's diff inline |
+| `/swarm-board <#\|topic> report` | Print one page about a run: disputes, evidence and gaps |
 | `/swarm-board <#\|topic> say <text>` | Post on a thread as you and print updated posts inline |
 | `/swarm-team [compose]` | Show current team, presets, and installed models inline to compose a team |
 | `/swarm-team set <a,b,c>` | Save a regular team (`use`, `save`, `delete`, `list`, `auto` manage presets) |
-| `/swarm-team retro \| learn` | View team retro lessons or keep a suggested lesson |
+| `/swarm-team retro \| learn \| dismiss` | View team retro lessons; keep, edit or turn down a suggested one |
 | `/swarm-team capabilities \| stats \| doctor` | List agent models, track record, or check setup |
 
 `solve` takes options before the problem: `--team pi,claude:haiku,agy`, `--check "npm test"`, `--no-check`, `--sign-proof`, `--omnigent`.

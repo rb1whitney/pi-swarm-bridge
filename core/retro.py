@@ -39,7 +39,8 @@ def parse(text):
 def suggestion(lesson):
     """The whole lesson and how far it reaches, because that is what the user says yes to."""
     where = "this project" if lesson["who"] == "project" else "every project"
-    return f"Blameless retro suggests, for {WHO[lesson['who']]}, in {where}: {lesson['text']}"
+    why = f"{lesson['why']} " if lesson.get("why") else ""
+    return f"{why}Blameless retro suggests, for {WHO[lesson['who']]}, in {where}: {lesson['text']}"
 
 
 def read(where):

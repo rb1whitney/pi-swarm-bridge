@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import comm  # noqa: E402
 import env  # noqa: E402
+import retro  # noqa: E402
 import swarm  # noqa: E402
 
 PLAN_LIMIT = 6_000
@@ -194,7 +195,11 @@ def board_list(
             team = _cell(", ".join(it["roster"]) or "-", 28)
             updated = _ago(it["updated"], now)
         lines.append(f"| {it['index']} | `{_cell(it['topic'], 32)}`{tag} | {phase} | {team} | {updated} |")
-    footer = f"Open: `{board_cmd} 1` | Diff: `{board_cmd} 1 diff` | Reply: `{board_cmd} 1 say <msg>`"
+    waiting = [f"`{it['topic']}`" for it in items if it["is_run"] and it["state"].get("lesson")]
+    if waiting:
+        lines.extend(["", f"Lessons waiting for your answer: {', '.join(waiting[:5])}"])
+    footer = (f"Open: `{board_cmd} 1` | Diff: `{board_cmd} 1 diff` | Report: `{board_cmd} 1 report` | "
+              f"Reply: `{board_cmd} 1 say <msg>`")
     if len(shown) < len(items):
         footer += f" | All: `{board_cmd} all`"
     lines.extend(["", footer])
@@ -242,7 +247,14 @@ def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str) -> str:
         hints.append(f"`{swarm_cmd} cancel {idx}`")
     if "discard" in enabled:
         hints.append(f"`{swarm_cmd} discard {idx}`")
+    if info.get("plan"):
+        hints.append(f"`{board_cmd} {idx} report`")
     return " | ".join(hints)
+
+
+def _lesson_hints(topic: str, team_cmd: str) -> str:
+    return (f"Keep: `{team_cmd} learn {topic}` | Edit: `{team_cmd} learn {topic} <your words>` | "
+            f"Dismiss: `{team_cmd} dismiss {topic}`")
 
 
 def board_detail(
@@ -251,6 +263,7 @@ def board_detail(
     board_cmd: str = "/swarm-board",
     swarm_cmd: str = "/swarm",
     limit: int = DEFAULT_POSTS,
+    team_cmd: str = "/swarm-team",
 ) -> str:
     it = resolve_target(cwd, selector)
     root = it.get("root") or env.board_root(cwd)
@@ -290,6 +303,10 @@ def board_detail(
     else:
         lines.append("\n_No trusted posts yet._")
 
+    lesson = it["state"].get("lesson") if it["is_run"] else None
+    if lesson:
+        lines.append(f"\n**Suggested lesson:** {_clean(retro.suggestion(lesson))}")
+        lines.append(_lesson_hints(topic, team_cmd))
     if it["is_run"]:
         actions = _action_hints(it["info"], idx, board_cmd, swarm_cmd)
         if actions:
@@ -313,6 +330,15 @@ def board_diff(cwd: str, selector: str) -> str:
         raw = raw[:DIFF_LIMIT]
         note = f"\n\n_[Truncated to first {DIFF_LIMIT} chars.]_"
     return f"**Diff for [{it['index']}] `{it['topic']}`**\n\n{_fence(raw, 'diff')}{note}"
+
+
+def board_report(cwd: str, selector: str, team_cmd: str = "/swarm-team") -> str:
+    it = resolve_target(cwd, selector)
+    if not it["is_run"]:
+        raise comm.CommError(f"`{it['topic']}` is a plain thread, not a solve run (no report).")
+    text, path = swarm.write_report(swarm.load(it["topic"]))
+    ask = f"\n\nThe lesson: {_lesson_hints(it['topic'], team_cmd)}" if it["state"].get("lesson") else ""
+    return f"{_clean(text)}\nSaved: `{path}`{ask}"
 
 
 def board_reply(
@@ -398,12 +424,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(board_list(args.cwd, args.board_cmd, args.swarm_cmd, args.team_cmd, limit=0))
             elif args.action == "diff":
                 print(board_diff(args.cwd, args.target))
+            elif args.action == "report":
+                print(board_report(args.cwd, args.target, args.team_cmd))
             elif args.action in ("say", "reply"):
                 print(board_reply(args.cwd, args.target, " ".join(args.rest), args.sender, args.board_cmd))
             elif args.action:
-                raise comm.CommError(f"Unknown board action '{_clean(args.action)}'. Use `diff` or `say <msg>`.")
+                raise comm.CommError(f"Unknown board action '{_clean(args.action)}'. "
+                                     "Use `diff`, `report` or `say <msg>`.")
             else:
-                print(board_detail(args.cwd, args.target, args.board_cmd, args.swarm_cmd))
+                print(board_detail(args.cwd, args.target, args.board_cmd, args.swarm_cmd, team_cmd=args.team_cmd))
         elif args.cmd == "diff":
             print(board_diff(args.cwd, args.target))
         elif args.cmd == "say":

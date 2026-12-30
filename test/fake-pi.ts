@@ -31,6 +31,10 @@ export const DONE: Run = {
 	actions: offered({ phase: "done", review: "PASS", check_exit: 0 }, false), requirements: [{ met: true, text: '"logs people out" (auth.ts:12)' }],
 };
 export const FAILED: Run = { ...PLANNED, phase: "cancelled", label: "cancelled", plan: null, actions: offered({ phase: "cancelled" }, false) };
+/** Applied, with a suggestion from the retro that nobody has answered. */
+export const LESSON: Run = {
+	...DONE, phase: "applied", label: "applied", actions: offered({ phase: "applied", lesson: { who: "team", text: "Ask early." } }, false),
+};
 
 export const theme = { fg: (_c: string, t: string) => t, bold: (t: string) => t } as never;
 
