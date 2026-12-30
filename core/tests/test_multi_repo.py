@@ -178,6 +178,33 @@ class MultiRepoTest(unittest.TestCase):
         self.assertEqual((self.repo_a / "app.txt").read_text(encoding="utf-8"), "orig-app\n")
         swarm.cleanup(run)
 
+    def test_linked_packages_are_not_part_of_the_result(self):
+        """The tool links them into every worktree itself, and `.venv/` in .gitignore does not cover a link."""
+        for repo in (self.repo_a, self.repo_b):
+            (repo / ".gitignore").write_text(".venv/\n")
+            _git(repo, "add", ".")
+            _git(repo, "commit", "-qm", "ignore")
+            (repo / ".venv").mkdir()
+        run, _ = self._start_multi("linked")
+        self.assertTrue((self.base / "repo-b-linked/.venv").is_symlink())
+        run.build()
+        self.assertEqual(run.s["files"], ["repo-a:app.txt", "repo-b:lib.txt"])
+        self.assertEqual(run.links_out(), [])
+        self.assertNotIn(".venv", run.diff())
+        args = swarm.parser().parse_args(["apply", "--cwd", str(self.repo_a), "linked"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(swarm.cmd_apply(args), 0)
+        self.assertEqual((self.repo_b / "lib.txt").read_text(encoding="utf-8"), "updated-lib\n")
+        self.assertTrue((self.repo_b / ".venv").is_dir() and not (self.repo_b / ".venv").is_symlink())
+
+    def test_a_link_that_an_agent_made_is_still_shown(self):
+        run, _ = self._start_multi("planted")
+        (self.base / "repo-b-planted/.venv").symlink_to(self.base)
+        run.build()
+        self.assertIn("repo-b:.venv", run.s["files"])
+        self.assertEqual(run.links_out(), ["repo-b:.venv"])
+        swarm.cleanup(run)
+
     def test_wait_on_failed_run_does_not_crash(self):
         run, _ = self._start_multi("wait-fail")
         run.save(phase="failed", error="simulated failure")

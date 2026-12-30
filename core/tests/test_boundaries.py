@@ -115,6 +115,54 @@ class ResultTest(Sandbox):
         self.assertTrue((self.repo / "etc").is_symlink())
 
 
+class RulingTest(Sandbox):
+    """The reviewer once passed a result without a word on half of what the user had asked for in a post."""
+    post = "Approved. Skip unknown sources, but list them.\n- Always clean up the pods.\n\n```\n---\n```"
+
+    def build(self, **fake):
+        self.assertEqual(self.swarm("solve", "it is broken", "--topic", "t1", "--no-check")[0], 0)
+        comm.post(env.board_root(self.repo), "t1", flow.USER, ["all"], "reply", self.post)
+        with mock.patch.dict(os.environ, fake):
+            self.assertEqual(self.swarm("approve")[0], 0)
+        return swarm.load("t1")
+
+    def test_every_part_of_a_post_is_put_to_the_reviewer(self):
+        run = self.build()
+        prompt = next(c["prompt"] for c in self.calls() if "Review the diff" in c["prompt"])
+        ids = [p["id"] for p in run.user_parts()]
+        self.assertEqual([p["text"] for p in run.user_parts()],
+                         ["Approved.", "Skip unknown sources, but list them.", "Always clean up the pods."])
+        for p in run.user_parts():
+            self.assertIn(f"\n[{p['id']}] {p['text']}", prompt)
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual(run.s["unruled"], [])
+        self.assertNotIn("did not rule", run.summary() + self.swarm("report", "t1")[1])
+
+    def test_a_part_without_a_ruling_is_named_to_the_user(self):
+        self.assertEqual(self.swarm("solve", "x", "--topic", "t0", "--no-check")[0], 0)
+        number = comm.messages(comm._topic_dir(env.board_root(self.repo), "t0"))[-1]["seq"] + 1
+        self.swarm("discard", "t0")
+        part = f"{number:03d}-human.3"
+        run = self.build(FAKE_SKIP=part)
+        self.assertEqual([p["id"] for p in run.s["unruled"]], [part])
+        for text in (run.summary(), self.swarm("report", "t1")[1].split("## Goal")[0]):
+            self.assertRegex(text, r"did not rule on.*Always clean up the pods\.")
+            self.assertNotIn("Skip unknown", text)
+
+    def test_only_a_ruling_counts_not_a_mention(self):
+        parts = [{"id": f"004-human.{n}", "text": "x"} for n in range(1, 6)]
+        review = ("PASS, see [004-human.1]\n- MET: [004-human.2] \"x\"\n- NOT MET: [004-human.3] no\n"
+                  "- NOTHING ASKED: [004-human.4], [004-human.5]")
+        self.assertEqual([p["id"] for p in flow.unruled(parts, review)], ["004-human.1"])
+        self.assertEqual([r["met"] for r in flow.checklist(review)], [True, False])
+
+    def test_a_long_paste_becomes_few_parts_and_loses_none(self):
+        text = "\n".join(f"line {n}" for n in range(200))
+        parts = flow.split_post(text)
+        self.assertLessEqual(len(parts), flow.POST_PARTS)
+        self.assertEqual(" ".join(parts).split(), text.split())
+
+
 class BeforeApprovalTest(Sandbox):
     def test_no_python_from_the_project_folder_runs_while_looking_for_tests(self):
         ran, python = self.base / "ran", self.repo / ".venv/bin/python"

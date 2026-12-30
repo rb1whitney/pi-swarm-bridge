@@ -5,6 +5,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- The reviewer gets everything you posted after the request in numbered parts and rules on each. The result and the report
+  name the parts it did not rule on.
+- With several repositories, the links to `node_modules` and `.venv` that a run makes are no longer part of its result.
 - A result names the binary files that the reviewer could not read. `apply` stops at links that lead out of the repository,
   records the hash of what it applied, and takes back earlier repositories when a later one fails.
 - A reply from the board is posted in your name, so that agents treat it as your words.

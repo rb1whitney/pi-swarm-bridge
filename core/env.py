@@ -393,6 +393,13 @@ def is_package_link(top, worktree, name):
     return name in PACKAGES and link.is_symlink() and link.resolve() == (Path(top) / name).resolve()
 
 
+def package_links(top, worktree, base):
+    """Links that link_dependencies made in this worktree. A repository that tracks such a folder never got one, so a
+    link in its place is somebody's change."""
+    return [name for name in PACKAGES if is_package_link(top, worktree, name)
+            and not git(worktree, "ls-tree", "--name-only", base, "--", name).strip()]
+
+
 def link_dependencies(top, worktree):
     """A fresh worktree has no installed packages, so most test commands would fail before testing anything."""
     for name in PACKAGES:

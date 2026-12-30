@@ -99,6 +99,9 @@ def worth_a_look(run, events, broken):
         out.append("It was applied with --anyway, which lets changes made after the review through.")
     if s.get("outside_scope"):
         out.append(f"Files were changed outside the agreed scope: {quote(', '.join(s['outside_scope']))}")
+    if s.get("unruled"):
+        out.append(f"The reviewer did not rule on {len(s['unruled'])} of the things you posted: "
+                   + quote("; ".join(f"{p['text']} [{p['id']}]" for p in s["unruled"]), 700))
     if s.get("unread"):
         out.append("Binary files changed, and the reviewer was not shown their contents: "
                    + quote(", ".join(s["unread"])))
@@ -143,7 +146,7 @@ def sent_back(run, posts):
     for m in reviews:
         unmet = _NEED_RE.findall(m["body"])
         for text in unmet:
-            named = re.match(r'"(.+?)"(?=\s|$)', text)
+            named = re.match(r'(?:\[[\w.-]+\]\s*)?"(.+?)"(?=\s|$)', text)
             _, seen = needs.pop(named.group(1) if named else text, ("", []))
             needs[named.group(1) if named else text] = (text, [*seen, m["id"]])
         if not unmet and flow.verdict(m["body"], ("PASS", "CHANGES")) == "CHANGES":
