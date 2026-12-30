@@ -113,6 +113,9 @@ class CliBackend:
         return (cmd + [prompt] if kind == "pi" else cmd + ["-p", prompt]), None
 
     def turn(self, member, prompt, cwd, write, seconds=TURN_SECONDS + 15, extra_dirs=()):
+        """One turn: run the agent's command in `cwd` and return its answer.
+
+        Raises CommError on a failure, a timeout or an empty answer, so silence never passes for agreement."""
         cmd, stdin = self.command(member, prompt, write, extra_dirs=extra_dirs)
         # SWARM_TURN keeps this project's own plugins quiet inside the agents they start.
         env = {**os.environ, "AGENT_COMM_HOOKS": "0", "SWARM_TURN": "1"}
@@ -255,6 +258,9 @@ class OmnigentBackend:
         ]
 
     def turn(self, member, prompt, cwd, write):
+        """One turn in the member's session, which is created on its first turn and woken on later ones.
+
+        There is no "finished" event, so this polls until the session is idle with the same new answer."""
         # In a new worktree agy's terminal first asks whether to trust the folder, which fails the Omnigent turn.
         # That answer is the user's, so agy runs as a one-shot command here too. So does codex, to keep its sandbox.
         if member["kind"] in ("agy", "codex"):

@@ -44,6 +44,7 @@ def _fence(text: str, lang: str = "") -> str:
 
 
 def _ago(ts: float | str | None, now: float | None = None) -> str:
+    """A time as people say it, such as "5m ago". An ISO time from a post is only shortened."""
     if not ts:
         return "-"
     now = time.time() if now is None else now
@@ -164,6 +165,7 @@ def board_list(
     team_cmd: str = "/swarm-team",
     limit: int = 10,
 ) -> str:
+    """The board as a table of runs and plain topics, with the next command for what waits on the user."""
     items = board_items(cwd)
     if not items:
         return (
@@ -207,6 +209,7 @@ def board_list(
 
 
 def _format_posts(root: Path, topic: str, limit: int = DEFAULT_POSTS) -> tuple[int, list[str]]:
+    """(number of trusted posts, the newest ones as one line each)."""
     tdir = comm._topic_dir(root, topic)
     if not tdir.is_dir():
         return 0, []
@@ -227,6 +230,7 @@ def _format_posts(root: Path, topic: str, limit: int = DEFAULT_POSTS) -> tuple[i
 
 
 def _action_hints(info: dict, idx: int, board_cmd: str, swarm_cmd: str) -> str:
+    """The commands that are possible for this run now. The core decides which; this only words them."""
     hints: list[str] = []
     enabled = {a["id"] for a in info.get("actions", []) if a.get("enabled")}
     if "approve" in enabled:
@@ -265,6 +269,7 @@ def board_detail(
     limit: int = DEFAULT_POSTS,
     team_cmd: str = "/swarm-team",
 ) -> str:
+    """One run or topic: where it stands, its newest posts and what the user can do next."""
     it = resolve_target(cwd, selector)
     root = it.get("root") or env.board_root(cwd)
     idx = it["index"]
@@ -348,6 +353,7 @@ def board_reply(
     sender: str = "user",
     board_cmd: str = "/swarm-board",
 ) -> str:
+    """Post one message on a run or topic and show the thread's newest posts. It starts nobody."""
     body = text.strip()
     if not body:
         raise comm.CommError("Reply text is empty.")
@@ -369,6 +375,7 @@ def board_reply(
 
 
 def team_view(cwd: str = ".", host: str | None = None, team_cmd: str = "/swarm-team") -> str:
+    """The regular team, the saved presets and how to change them."""
     saved = env.saved_team()
     presets = env.saved_presets()
     installed = env.installed()
@@ -392,6 +399,7 @@ def team_view(cwd: str = ".", host: str | None = None, team_cmd: str = "/swarm-t
 
 
 def main(argv: list[str] | None = None) -> int:
+    """The command line the three plugins call, each with its own command names for the hints."""
     ap = argparse.ArgumentParser(prog="render.py", description="Pure-inline Markdown renderer for Swarm Bridge")
     ap.add_argument("--cwd", default=".")
     ap.add_argument("--board-cmd", default="/swarm-board")

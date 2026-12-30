@@ -204,6 +204,11 @@ def _patch_path(state_path, topic, repo_entry, multi):
 
 
 class Flow:
+    """One run, from the problem to a result that waits for the user.
+
+    `s` is the record, saved after every step, so a stopped run can be continued. Each turn is a separate
+    question to one agent, and the answer is posted for it. The flow, not an agent, runs the checks, reads the
+    verdicts and decides what is ready."""
     def __init__(self, state, path, backend, out=print):
         self.s, self.path, self.backend, self.out = state, path, backend, out
         self.root, self.work = Path(state["root"]), Path(state["worktree"])
@@ -296,6 +301,11 @@ class Flow:
         self.save()
 
     def ask(self, member, task, extra="", write=False, job="talk"):
+        """Give one agent one turn and return its answer; the caller posts it.
+
+        The thread is fenced with a random mark that nobody could have written into a post beforehand, so text
+        on the board cannot pose as the end of the discussion or as this prompt. The turn is recorded even when
+        it fails or is cancelled."""
         mark = secrets.token_hex(6)
         extra_dirs = tuple(r["worktree"] for r in self.repos[1:]) if self.multi else ()
         if self.multi:
@@ -371,6 +381,10 @@ class Flow:
     # --- phase 1: agree on a plan ---
 
     def discuss(self):
+        """The lead proposes, the others try to break it, and `settle` turns the outcome into a plan.
+
+        The lead may ask the user questions instead, once per run; the run then stops here until they are
+        answered."""
         others = self.team[1:]
         self.step(f"{self.lead['name']} reads the code and proposes a solution")
         task = ("Read the relevant code and propose a solution in under 250 words: cause with file and line, the "
@@ -460,6 +474,8 @@ class Flow:
                     f"the user the plan; only the user approves it, with: {self.hint('approve')}")
 
     def plan_text(self):
+        """The plan as the user reads it before approving: open objections, and the exact command that will test
+        it."""
         lines = [f"PLAN for {self.topic}", "", text_only(self.s["plan"]), ""]
         lines += [f"Still objects, {n}: {text_only(t)}\n" for n, t in self.s["objections"].items()]
         split = self.s.get("split") or []
@@ -506,6 +522,10 @@ class Flow:
         return hashlib.sha256(diff.encode("utf-8")).hexdigest()
 
     def _run_repo_check(self, entry, stage="attempt", attempt=None, diff_sha256=None):
+        """Run one repository's test command in its worktree: (exit code or None, report for the agents).
+
+        The command goes through a shell because it is one the user can type and has approved with the plan. It
+        is not sandboxed. Files it creates are noted as noise, so test leftovers do not end up in the diff."""
         check = entry.get("check")
         if not check:
             return None, f"No check command for {entry['name']}."
@@ -591,6 +611,18 @@ class Flow:
             self._record_proof("scope_violation", "swarm", files=outside, detail=msg[:120])
 
     def build(self):
+        """Build, test and review, up to MAX_FIXES more times, then leave the result for the user.
+
+        What makes the outcome worth trusting:
+        - The tests also run once before any change, so an old failure is not blamed on the builder.
+        - The diff is hashed before the tests, after them and after the review. A review during which files
+          changed is void.
+        - A PASS that marks a requirement as not met counts as CHANGES, and a PASS over failing tests is sent
+          back.
+        - The last attempt can still end without a pass. The result is then kept, marked as needing attention.
+
+        Raises CommError when the builder changed nothing. The result is saved before the retro, which can fail
+        harmlessly."""
         builder, reviewer = self.builder["name"], self.reviewer["name"]
         request = self.s.pop("request", None)
         sent_back = ("The user looked at the result and sent it back." if request else
@@ -773,6 +805,8 @@ class Flow:
         )
 
     def summary(self):
+        """The result in a few lines, beginning with READY or NEEDS YOUR ATTENTION, and naming what was not
+        reviewed."""
         s = self.s
         check = "not run, there was no check command" if s["check_exit"] is None else (
             "passed" if s["check_exit"] == 0 else f"FAILED with exit {s['check_exit']}")

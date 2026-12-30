@@ -68,6 +68,7 @@ def _no_dup_pairs(pairs: list[tuple[str, object]]) -> dict:
 
 
 def _read_regular_bytes(path: Path, limit: int) -> bytes:
+    """Read a file without following a link, waiting on a pipe or reading more than `limit` bytes."""
     flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(str(path), flags)
     try:
@@ -105,6 +106,8 @@ def _sign(key: bytes, payload: dict) -> str:
 
 @contextlib.contextmanager
 def _lock_file(ledger_path: Path, exclusive: bool):
+    """Hold the ledger's lock while the block runs. The lock is a file of its own, so the ledger is only ever
+    appended."""
     comm._mkdir(ledger_path.parent)
     lock_path = ledger_path.with_suffix(ledger_path.suffix + ".lock")
     flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
@@ -256,6 +259,15 @@ def _verify_records(
     topic: str | None = None,
     expect_root: str | None = None,
 ) -> tuple[bool, str | None, list[str], str]:
+    """Check the whole chain: (valid, root hash or None, errors, mode).
+
+    Goes on after the first error, to name every broken record. What each option adds:
+    - `require_sig`: an unsigned record is an error. A ledger that began as signed always requires it.
+    - `expect_root`: the only way to notice that records were cut from the end, since a shorter chain is still
+      valid.
+
+    An unsigned ledger shows accidents and careless edits. Whoever can write the file can also rebuild its
+    chain."""
     errors = list(read_errors)
     if errors:
         return False, None, errors, "invalid"
@@ -393,6 +405,7 @@ def verify(
 
 
 def render_explain(ok: bool, root: str | None, errors: list[str], records: list[dict], mode: str) -> str:
+    """The verdict, the root hash and one table row per event, ready to paste into a pull request."""
     status = "VALID" if ok else "INVALID"
     lines = [
         f"Proof Ledger: {status} ({_cell(mode, 40)}, {len(records)} events)",
@@ -442,6 +455,7 @@ def explain(
 
 
 def _cli(argv: list[str] | None = None) -> int:
+    """The command line for a ledger outside a run. Returns 1 when the ledger does not verify."""
     import argparse
 
     ap = argparse.ArgumentParser(description="Append, verify, or explain a hash-chained proof ledger.")

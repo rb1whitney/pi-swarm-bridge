@@ -23,6 +23,8 @@ npm test
 - One change per pull request, with a test that fails before it and passes after.
 - Keep the board format (`schema: 1`) backward compatible. A format change updates [core/PROTOCOL.md](core/PROTOCOL.md) too.
 - Never weaken a check to make a test pass, and never add an option that skips a permission prompt.
+- Document what is not obvious. Every command, and every function in `core/` of 15 lines or more, has a docstring: what it
+  does, how it fails, and why it is done that way. A short function with a good name needs none. A test checks this.
 - Add a line to `CHANGELOG.md` under `Unreleased`.
 
 By contributing you agree to license your work under the Apache License 2.0 ([LICENSE](LICENSE)) and to follow the

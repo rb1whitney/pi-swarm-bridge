@@ -190,6 +190,8 @@ def _read_json(path, retries=5):
 
 
 def validate(m):
+    """Raise CommError unless `m` is a well-formed message. Strict on purpose: any program can write to the board,
+    and names, ids and topics become file names."""
     keys = set(m) - {"body"} - set(OPTIONAL) - set(DERIVED)
     _check(keys == set(REQUIRED), f"frontmatter keys mismatch: {sorted(keys ^ set(REQUIRED))}")
     _check("sig" not in m or _match(SIG_RE, m["sig"]), "invalid sig")
@@ -248,6 +250,7 @@ def _read_cursor(cur):
 
 
 def _validate_archive(archive):
+    """Accept only a plain relative path, because it is written into the index as a Markdown link."""
     _check(isinstance(archive, str) and archive.strip() != "", "archive path must be non-empty")
     _check(
         not any(c in archive for c in ("\n", "\r", "(", ")", "[", "]", ":")),
@@ -294,6 +297,8 @@ def _read_body(body_file):
 
 
 def _atomic_write(path, text):
+    """Replace `path` in one step, readable by the user alone. A crash leaves the old file, never half of the new
+    one."""
     # Readers glob only final names, so a randomized temp + rename never exposes a partial file.
     path = Path(path)
     _mkdir(path.parent)
@@ -440,6 +445,10 @@ def parse(text):
 
 
 def messages(tdir, skip_ids=None):
+    """Every valid message of a topic, oldest first. A bad file is skipped with a warning, so one cannot hide the
+    rest.
+
+    Does not check signatures: callers that act on a message must also ask `trusted`."""
     if not tdir.is_dir():
         return []
     out = []
@@ -472,6 +481,9 @@ def addressed(m, name):
 
 
 def post(root, topic, frm, to, typ, body, reply_to=None, origin=None):
+    """Write one new message and return its id.
+
+    Everything is checked before a number is claimed, because a claimed number is never given out again."""
     tdir = _topic_dir(root, topic)
     _name(frm, "from")
     _check(len(body.encode("utf-8")) <= MAX_BODY, f"body exceeds {MAX_BODY} bytes")
@@ -500,6 +512,7 @@ def post(root, topic, frm, to, typ, body, reply_to=None, origin=None):
 
 
 def index(tdir, topic, archive=None):
+    """The whole topic as one Markdown page, with the signature status of every message."""
     if archive is not None:
         _validate_archive(archive)
     lines = [
@@ -561,6 +574,8 @@ def _format_age(ts_str):
 
 
 def write_roster(tdir, name, state=None, owned=None, role=None):
+    """Update one agent's roster entry and its time. Fields left at None keep their value, so a call with only a
+    name is a heartbeat."""
     _name(name, "name")
     if state is not None:
         _check(state in STATES, f"invalid state {state!r}")
@@ -595,6 +610,10 @@ def write_roster(tdir, name, state=None, owned=None, role=None):
 
 
 def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None):
+    """Poll until a message for `name` arrives and print its id, never its text. Returns 0 when found, 2 on a
+    timeout.
+
+    With `follow` it keeps going after each message. Messages the board key does not vouch for are ignored."""
     _check(
         isinstance(interval, (int, float))
         and not isinstance(interval, bool)
@@ -840,6 +859,7 @@ def status(tdir, topic):
 
 
 def _print_status(info):
+    """Print who leads, how many messages there are, and the roster as a table."""
     print(f"Topic: {info['topic']}")
     holder = info["lead"]
     if isinstance(holder, dict) and holder.get("name"):
@@ -867,6 +887,7 @@ def _print_status(info):
 
 
 def main(argv=None):
+    """The command line of the board. Bad input ends with a message and exit 1, not a traceback."""
     ap = argparse.ArgumentParser(
         prog="comm.py",
         description=__doc__,

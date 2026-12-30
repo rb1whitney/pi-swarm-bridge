@@ -79,7 +79,7 @@ lead plans; with two names it also reviews.
 These are places to start, not advice: which agent is good at what changes with every model. With `none`, nobody is
 started and your request goes back into the prompt, for you to send. Any other answer is kept for all your repositories once
 the team has made a plan.
-`/swarm team` changes it, and `/swarm team auto` makes the next solve ask again. `demo` always asks,
+`/swarm-team` changes it, and `/swarm-team auto` makes the next solve ask again. `demo` always asks,
 even with a saved team, does not offer `none`, and does not keep your answer. A solve started by a script does not ask: it uses up to three of the agents that
 are installed.
 
@@ -88,7 +88,7 @@ agent alone was right as often, with far fewer turns. A team is for when the req
 expensive.
 
 Which team is best is a question for your own record, not for us. Start small, and add an agent when the record shows it
-helps. `/swarm stats` compares teams by how often the first build was right and you did not send it back. For a fair
+helps. `/swarm-team stats` compares teams by how often the first build was right and you did not send it back. For a fair
 comparison, give two teams the same problem.
 
 Two agents can still be one model: pi and Antigravity also run Claude models. When the builder and the reviewer share
@@ -112,7 +112,7 @@ retro and costs nothing extra.
 
 `/swarm-board <topic> report` prints one page about a run and saves it as Markdown beside the run's record, outside your
 repository. No agent writes it, so it costs nothing: each line is a fact from the record or the
-[ledger](../README.md#proof-ledger), or a quote with the number of its post.
+[ledger](proof-ledger.md), or a quote with the number of its post.
 
 - **Worth a look** comes first: what a green result can hide, such as work applied over a failed review.
 - **Goal**, **What you said** and **Disputed before the build** are quotes from the board.
@@ -126,7 +126,7 @@ read the page before you share it.
 ## The record
 
 Every turn is noted with the agent, its model, the job, the seconds it took and whether it worked. Every review is noted
-with its verdict and the test result. `/swarm stats` adds them up for all repositories on this machine. It stays on this
+with its verdict and the test result. `/swarm-team stats` adds them up for all repositories on this machine. It stays on this
 machine, and it cannot tell what a turn cost, because the agents do not say. An agent that has done few runs has no record
 worth comparing yet, and the output says that too.
 

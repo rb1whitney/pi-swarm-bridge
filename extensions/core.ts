@@ -45,6 +45,7 @@ export type Answer = { ok: boolean; out: string; err: string };
 /** Runs core/swarm.py, core/comm.py, or core/render.py with these arguments. Tests put a fake in its place. */
 export type Core = (args: string[], cwd: string, stdin?: string, script?: "swarm" | "comm" | "render") => Promise<Answer>;
 
+/** Runs a core script without a shell, so no argument can become a command. Never rejects; `err` is one line for the user. */
 export const swarm: Core = (args, cwd, stdin, script = "swarm") =>
 	new Promise((resolve) => {
 		const path = fileURLToPath(new URL(`../core/${script}.py`, import.meta.url));
