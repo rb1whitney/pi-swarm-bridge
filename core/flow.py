@@ -24,6 +24,11 @@ THREAD_CHARS = 40_000
 DIFF_CHARS = 60_000
 TAIL_CHARS = 6_000
 RETRO_SECONDS = 120
+POST_PARTS = 12  # a pasted page must not turn into a hundred rulings
+RULE_ON_POSTS = (
+    "The user's later posts are listed below in numbered parts. Rule on every one of them by its number, also when the "
+    "plan leaves it out: `- MET: [number] \"<quote>\" (file:line)`, `- NOT MET: [number] \"<quote>\" <why>`, or "
+    "`- NOTHING ASKED: [number]` for a part that asks for nothing. ")
 USER = "human"  # the board name the person's own words are posted under
 
 
@@ -74,6 +79,24 @@ def checklist(review):
         if match:
             found.append({"met": match.group(1) == "MET", "text": comm._printable(match.group(2).strip(), 300)})
     return found[:50]
+
+
+def split_post(text):
+    """What a post says, one sentence or list item at a time, so that each can be ruled on. Neighbours are joined when
+    there are more than POST_PARTS; nothing is left out except lines without a word."""
+    lines = (re.sub(r"^(?:[-*]|\d+[.)])\s+", "", line.strip()) for line in text_only(text).splitlines())
+    parts = [p for line in lines for p in re.split(r"(?<=[.!?])\s+(?=[A-Z(\"'`])", line) if re.search(r"\w", p)]
+    size = -(-len(parts) // POST_PARTS) or 1
+    return [" ".join(parts[i:i + size]) for i in range(0, len(parts), size)]
+
+
+def unruled(parts, review):
+    """The parts of the user's posts that no requirement line of the review begins with. An id further on in the line,
+    such as inside a quote, is a mention and no ruling."""
+    ruling = r"\s*[-*]\s*(?:NOT MET|MET|NOTHING ASKED)\b[\s:-]*((?:[\s,\[`]*\d+-[\w-]+\.\d+[\]`]*)+)"
+    begins = [m.group(1) for m in map(re.compile(ruling).match, review.splitlines()) if m]
+    named = {i for ids in begins for i in re.findall(r"\d+-[\w-]+\.\d+", ids)}
+    return [p for p in parts if p["id"] not in named]
 
 
 def _norm_rel_path(raw, ban_globs=True):
@@ -295,6 +318,14 @@ class Flow:
         except OSError:
             first = comm.messages(comm._topic_dir(self.root, self.topic))[:1]
             return first[0]["body"] if first else self.s["title"]
+
+    def user_parts(self):
+        """Everything the user posted after the request, in numbered parts: [{"id": "009-human.2", "text": ...}]."""
+        key = comm.board_key(self.root)
+        posts = [m for m in comm.messages(comm._topic_dir(self.root, self.topic))
+                 if m["from"] == USER and m["type"] != "brief" and comm.trusted(key, m)]
+        return [{"id": f"{m['id']}.{n}", "text": text}
+                for m in posts for n, text in enumerate(split_post(m["body"]), 1)]
 
     def thread(self, mark):
         tdir = comm._topic_dir(self.root, self.topic)
@@ -529,7 +560,10 @@ class Flow:
         return "\n".join(parts)
 
     def noise_of(self, entry):
-        return entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
+        """Files that are not part of the result: what hooks and tests left behind, and the package links that this tool
+        made itself."""
+        known = entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
+        return sorted({*known, *env.package_links(entry["repo"], entry["worktree"], entry["base"])})
 
     def unread(self):
         """Changed binary files. The text diff only says that they differ, so the reviewer is told which they are."""
@@ -641,7 +675,7 @@ class Flow:
         if errors:
             raise comm.CommError("Parallel build failed: " + "; ".join(errors))
         allowed = [p for ws in split for p in ws["paths"]]
-        edited = [f for f in changed_files(self.work, self.s["base"]) if f not in self.s["noise"]]
+        edited = [f for f in changed_files(self.work, self.s["base"]) if f not in self.noise_of(self.repos[0])]
         outside = [f for f in edited if not _in_scope(f, allowed)]
         self.save(outside_scope=outside)
         if outside:
@@ -717,17 +751,22 @@ class Flow:
                     attempt=attempt, detail=f"check mutated tracked files ({pre_mark[:12]}->{mark[:12]})",
                 )
             self.post("swarm", "reply", f"Check run {attempt} on diff {mark[:12]}: {report}")
-            unread = self.unread()
+            unread, parts = self.unread(), self.user_parts()
+            listed = "\n".join(f"[{p['id']}] {comm._printable(p['text'], 600)}" for p in parts)
             self.step(f"{reviewer} reviews the diff{again}")
             review = self.ask(self.reviewer, (
                 "Review the diff against the user's request, the plan and the user's posts. First line: PASS or "
                 "CHANGES. Then the line `Requirements:` and one line for each thing the request and the user's posts "
                 "ask for, quoting it: `- MET: \"<quote>\" (file:line)` or `- NOT MET: \"<quote>\" <why>`. "
                 "The check command was already run for you on exactly this diff, and its result is the last post by "
-                "`swarm`: rely on it, and do not list running it as a requirement. CHANGES only "
+                "`swarm`: rely on it, and do not list running it as a requirement. "
+                + (RULE_ON_POSTS if parts else "")
+                + "CHANGES only "
                 "for a real defect, an unmet requirement, a missed part of the plan or a failing check caused by the "
                 "diff; list each with file and line. Put minor remarks at the end."),
-                f"\nTHE USER'S REQUEST, WORD FOR WORD\n{self.brief()}\n\nDIFF\n{readable[:DIFF_CHARS]}"
+                f"\nTHE USER'S REQUEST, WORD FOR WORD\n{self.brief()}\n\n"
+                + (f"THE USER'S LATER POSTS, IN PARTS\n{listed}\n\n" if parts else "")
+                + f"DIFF\n{readable[:DIFF_CHARS]}"
                 + ("\n[diff cut; read the files]" if len(readable) > DIFF_CHARS else "")
                 + (f"\n[binary files, contents not shown: {', '.join(comm._printable(f) for f in unread)}. Say whether "
                    "the request needs each of them; one that it does not need is a defect]" if unread else ""),
@@ -755,7 +794,7 @@ class Flow:
             all_files = []
             for entry in self.repos:
                 r_diff = self._repo_diff(entry)
-                r_noise = entry.get("noise") or ([] if self.multi else self.s.get("noise") or [])
+                r_noise = self.noise_of(entry)
                 r_files = [f for f in changed_files(Path(entry["worktree"]), entry["base"]) if f not in r_noise]
                 if self.multi:
                     r_patch = _patch_path(self.path, self.topic, entry, multi=True)
@@ -770,7 +809,9 @@ class Flow:
                                                   "unmet": sum(not r["met"] for r in requirements)}]
             extra_state = {"repos": self.repos} if self.multi else {}
             self.save(rounds=rounds, check_exit=code, review=result, attempts=attempt, patch=str(patch),
-                      fingerprint=mark, requirements=requirements, files=all_files, unread=unread, **extra_state)
+                      fingerprint=mark, requirements=requirements, files=all_files, unread=unread,
+                      # Read again: a post that came in during the review was not in front of the reviewer.
+                      unruled=unruled(self.user_parts(), review), **extra_state)
             req_summary = [
                 {"met": bool(r["met"]), "text": str(r.get("text") or "")[:120]}
                 for r in requirements
@@ -877,6 +918,10 @@ class Flow:
             if names:
                 lines.append(f"- {what}: {', '.join(comm._printable(f) for f in names[:10])}"
                              + (f" and {len(names) - 10} more" if len(names) > 10 else ""))
+        for p in (s.get("unruled") or [])[:5]:
+            lines.append(f"- The reviewer did not rule on your post [{p['id']}]: {comm._printable(p['text'], 200)}")
+        if len(s.get("unruled") or []) > 5:
+            lines.append(f"- … nor on {len(s['unruled']) - 5} more parts of your posts")
         lines += [f"- Still objects to the plan: {n}" for n in s["objections"]]
         lines += [f"- See it:  {self.hint('diff')}", f"- Keep it: {self.hint('apply')}",
                   f"- Change it: {self.hint('change')} <what to change>", f"- Drop it: {self.hint('discard')}",

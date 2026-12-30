@@ -26,7 +26,7 @@ import swarm  # noqa: E402
 
 # Every fake agent logs its call and answers by task; FAKE_* switches give the unhappy paths.
 AGENT = '''#!/usr/bin/env python3
-import json, os, sys, time
+import json, os, re, sys, time
 from pathlib import Path
 kind = Path(sys.argv[0]).name
 if sys.argv[1:] == ["--version"]:
@@ -80,6 +80,10 @@ elif "Review the diff" in prompt:
     met = "NOT MET" if os.environ.get("FAKE_UNMET") == "1" else "MET"
     print(os.environ.get("FAKE_REVIEW", "PASS") + " reviewed\\nRequirements:")
     print("- " + met + ': "it is broken" (new.txt:1)')
+    skip = os.environ.get("FAKE_SKIP", "").split()
+    for part in dict.fromkeys(re.findall(r"^\\[(\\d+-human\\.\\d+)\\]", prompt, re.M)):
+        if part not in skip:
+            print(f"- MET: [{part}] (new.txt:1)")
 elif "ready.txt" in prompt:
     if os.environ.get("FAKE_IDLE") != "1":
         Path("ready.txt").write_text("ready")
