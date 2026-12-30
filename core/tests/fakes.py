@@ -19,6 +19,8 @@ import comm  # noqa: E402
 import env  # noqa: E402
 import flow  # noqa: E402, F401  (for the tests)
 import record  # noqa: E402, F401
+import render  # noqa: E402, F401
+import report  # noqa: E402, F401
 import retro  # noqa: E402, F401
 import swarm  # noqa: E402
 

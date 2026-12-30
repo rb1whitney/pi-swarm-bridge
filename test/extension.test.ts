@@ -9,7 +9,7 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 
 import { type FindProject, findProject } from "../extensions/core.ts";
 import { createExtension } from "../extensions/index.ts";
-import { DONE, FAILED, load, PLANNED, RUN } from "./fake-pi.ts";
+import { DONE, FAILED, LESSON, load, PLANNED, RUN } from "./fake-pi.ts";
 
 initTheme("dark");
 
@@ -249,5 +249,41 @@ test("swarm_read and swarm_post enforce safety guards", async () => {
 	await assert.rejects(() => tools.get("swarm_post").execute("1", { topic: "fix-login-1", to: ["all"], type: "reply", body: "hi" }, undefined, undefined, ctx), /only the user/);
 	await tools.get("swarm_post").execute("2", { topic: "notes", to: ["agy"], type: "reply", body: "hello" }, undefined, undefined, ctx);
 	assert.equal(seen.comms.length, 1);
+	close();
+});
+
+test("a report is drawn from the board, and /swarm report only points there", async () => {
+	const { seen, swarm, board, ran, close } = load([DONE]);
+	await board("fix-login-1 report");
+	assert.deepEqual(seen.renders.map((r) => r.slice(r.indexOf("board"))), [["board", "fix-login-1", "report"]]);
+	for (const word of ["report", "Report"]) assert.match((await swarm(`${word} fix-login-1`))![0], /\/swarm-board fix-login-1 report/);
+	assert.equal(ran("solve").length, 0);
+	await swarm("report the login bug to the user");
+	assert.equal(ran("solve").length, 1);
+	close();
+});
+
+test("a lesson can be kept, edited or dismissed, with the commands that are shown", async () => {
+	const { swarm, team, ran, printed, close } = load([LESSON]);
+	await swarm("show fix-login-1");
+	assert.match(printed(), /\/swarm-team learn fix-login-1/);
+	assert.match(printed(), /\/swarm-team dismiss fix-login-1/);
+	assert.doesNotMatch(printed(), /\/swarm learn/);
+	await team("learn fix-login-1");
+	await team("learn fix-login-1 builder: Ask first");
+	await team("dismiss fix-login-1");
+	assert.deepEqual(ran("learn"), [["learn", "fix-login-1"], ["learn", "fix-login-1", "builder: Ask first"]]);
+	assert.deepEqual(ran("dismiss"), [["dismiss", "fix-login-1"]]);
+	close();
+});
+
+test("the user hears of a suggested lesson when the work is finished", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const { seen, swarm, settle, close } = load([RUN]);
+	await swarm("status");
+	seen.runs = [{ ...LESSON, phase: "done", label: "result ready" }];
+	t.mock.timers.tick(2000);
+	await settle();
+	assert.match(seen.notes.at(-1)![0], /result ready.*lesson/);
 	close();
 });

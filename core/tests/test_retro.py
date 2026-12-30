@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fakes import Sandbox, comm, env, retro, swarm
+from fakes import Sandbox, comm, env, flow, render, retro, swarm
 
 
 def fake(**switches):
@@ -33,7 +33,6 @@ class AskFirstTest(Sandbox):
         self.assertIn("Asked you before planning: 1 run", self.swarm("stats")[1])
 
     def test_a_proposal_that_mentions_questions_is_a_proposal(self):
-        from fakes import flow
         self.assertEqual(flow.questions("The fix is small.\nQUESTIONS\n- none"), [])
         self.assertEqual(flow.questions("QUESTIONS\nnothing listed"), [])
         self.assertEqual(flow.questions("**QUESTIONS**\n\n1. a?\n2) b?\n- c?\n- d?"), ["a?", "b?", "c?"])
@@ -289,8 +288,57 @@ class RetroTest(Sandbox):
             self.swarm("change", "t1", "keep the name")
         self.assertIn("The user looked at the result and sent it back", self.retros()[0]["prompt"])
         self.swarm("apply", "t1")
-        self.assertEqual([a["id"] for a in self.status()["actions"]], ["learn"])
+        self.assertEqual([a["id"] for a in self.status()["actions"]], ["learn", "dismiss"])
         self.assertIn("Kept for the builder: Ask first", self.swarm("learn", "t1", "builder:", "Ask", "first")[1])
+
+    def test_the_suggestion_says_why_and_how_to_answer(self):
+        out = self.build()
+        self.assertIn("Build 1 was not accepted", out)
+        for command in ("learn t1", "learn t1 <your words>", "dismiss t1"):
+            self.assertIn(command, out)
+
+    def test_the_suggestion_is_still_there_after_the_work_is_applied(self):
+        self.build(review="CHANGES")
+        self.assertIn("Do not reject", self.swarm("apply", "t1")[1])
+        self.assertIn("Do not reject", self.swarm("show", "t1")[1])
+        listing = render.board_list(str(self.repo))
+        self.assertIn("Lessons waiting for your answer: `t1`", listing)
+        detail = render.board_detail(str(self.repo), "t1")
+        self.assertIn("Do not reject", detail)
+        self.assertIn("/swarm-team dismiss t1", detail)
+
+    def test_a_dismissed_lesson_is_gone_and_reaches_nobody(self):
+        self.build()
+        self.assertEqual(self.swarm("dismiss", "t1")[0], 0)
+        self.assertEqual(retro.kept(self.repo), [])
+        self.assertNotIn("learn", [a["id"] for a in self.status()["actions"]])
+        self.assertNotIn("Do not reject", self.swarm("show", "t1")[1])
+        self.assertEqual(self.swarm("dismiss", "t1")[0], 1)
+        self.assertIn("0 kept, 0 edited, 1 dismissed", self.swarm("retro")[1])
+
+    def test_kept_and_edited_answers_are_counted(self):
+        self.build()
+        self.swarm("learn", "t1")
+        self.build(topic="t2", lesson="team: Ask early.")
+        self.swarm("learn", "t2", "team:", "Ask", "first.")
+        self.assertIn("1 kept, 1 edited, 0 dismissed", self.swarm("retro")[1])
+        self.assertIn(("team", "Ask first."), retro.kept(self.repo))
+
+    def test_the_printed_command_is_one_the_plugins_accept(self):
+        for host in ("claude", "pi"):
+            for action in ("learn", "dismiss"):
+                self.assertEqual(flow.command_for(host, action, "t1"), f"/swarm-team {action} t1")
+            self.assertEqual(flow.command_for(host, "report", "t1"), "/swarm-board t1 report")
+            self.assertEqual(flow.command_for(host, "apply", "t1"), "/swarm apply t1")
+
+    def test_whoever_waits_is_told_but_the_board_never_holds_the_unapproved_text(self):
+        with fake(lesson="team: Secret advice.", review="CHANGES"):
+            self.swarm("solve", "it is broken", "--topic", "t1", "--check", "true", "--notify", "claude")
+            self.swarm("approve", "t1")
+        last = self.board()[-1]
+        self.assertEqual(last["to"], ["claude"])
+        self.assertIn("lesson", last["body"])
+        self.assertNotIn("Secret advice", "".join(m["body"] for m in self.board()))
 
     def test_a_retro_that_fails_does_not_cost_the_result(self):
         real = retro.TASK

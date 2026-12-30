@@ -157,14 +157,21 @@ def changed_files(worktree, base):
     return sorted({f for f in tracked + new if f})
 
 
+TEAM_ACTIONS = ("learn", "dismiss", "retro", "capabilities", "doctor", "stats")
+
+
 def command_for(host, action, topic):
     """What the user types next, in the place they are working."""
     if host in ("claude", "pi"):
+        if action in TEAM_ACTIONS:
+            return f"/swarm-team {action} {topic}"
+        if action in ("board", "show", "report"):
+            return f"/swarm-board {topic}" + (" report" if action == "report" else "")
         return f"/swarm {action} {topic}"
     if host == "agy":
-        if action in ("board", "diff", "status", "show"):
+        if action in ("board", "diff", "status", "show", "report"):
             return "/swarm-bridge:board"
-        if action in ("team", "learn", "retro", "capabilities", "doctor", "stats"):
+        if action in ("team", *TEAM_ACTIONS):
             return "/swarm-bridge:team"
         return "/swarm-bridge:swarm"
     return f"python3 {Path(__file__).with_name('swarm.py')} {action} {topic}"
@@ -741,11 +748,21 @@ class Flow:
             return
         # Not on the board: agents read that, and nobody has approved this yet.
         if found and found not in retro.kept(self.s["repo"]):
-            self.save(lesson={"who": found[0], "text": found[1]})
+            self.save(lesson={"who": found[0], "text": found[1], "why": comm._printable(facts[0], 200)})
+            # Whoever waits was already told the work is finished, and would never hear of this.
+            self.notify(f"The team suggests a lesson after {self.topic}. Show it to the user and ask them to keep, "
+                        f"edit or dismiss it: {self.hint('show')}")
 
     def lesson_text(self):
         lesson = self.s.get("lesson")
-        return retro.suggestion(lesson) if lesson else ""
+        if not lesson:
+            return ""
+        return f"{retro.suggestion(lesson)}\n{self.lesson_how()}"
+
+    def lesson_how(self):
+        keep, dismiss = self.hint("learn"), self.hint("dismiss")
+        return (f"Keep, edit or dismiss it: {keep}" if keep == dismiss else
+                f"Keep it: {keep}\nEdit it: {keep} <your words>\nDismiss it: {dismiss}")
 
     @property
     def ready(self):
