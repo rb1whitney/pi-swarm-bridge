@@ -171,6 +171,8 @@ attempt checks (`pre_check_diff_sha256` captured before checks run, in-memory `l
 - **Opt-in signing (`--sign-proof`):** attaches topic-bound HMAC-SHA256 signatures using `AGENT_COMM_KEY_FILE`.
 - **Inspect or verify:** `/swarm proof <topic> [--verify-only|--json|--require-sig|--expect-root <sha256>]` (or
   `python3 -B core/swarm.py proof <topic>`).
+- **Solo (non-swarm) runs:** `python3 -B core/proof.py append|verify|explain <ledger.proof.jsonl>` (1-liner CLI, same
+  hash chain and `--sign-root`/`--require-sig`/`--expect-root` flags).
 
 Paste the rendered proof table and `Root: <sha256>` hash into pull requests, and pin `--expect-root <sha256>` to detect
 tail truncation later. Local HMAC signing proves writer possession of `board.key` only; CI re-execution from the PR head
