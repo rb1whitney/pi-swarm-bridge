@@ -342,8 +342,9 @@ test("package ships the agent-board skill with valid in-repo script references a
 	assert.ok(existsSync(skillPath));
 	const text = readFileSync(skillPath, "utf8");
 	assert.match(text, /^---\nname: agent-board\ndescription: .+\n---\n/);
+	const skillCore = (f: string) => `../` + `../core/${f}`;
 	for (const required of [
-		"../../core/comm.py", "../../core/proof.py", "../../core/render.py", "../../core/swarm.py",
+		...["comm.py", "proof.py", "render.py", "swarm.py"].map(skillCore),
 		"swarm_read", "swarm_post", "swarm_wait", "sig_status", "`valid`", "`nokey`", "`unsigned`", "`invalid`", "board.key",
 	]) {
 		assert.ok(text.includes(required), `missing ${required}`);
