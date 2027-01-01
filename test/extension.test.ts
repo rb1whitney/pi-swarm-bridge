@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -294,4 +294,25 @@ test("the user hears of a suggested lesson when the work is finished", async (t)
 	await settle();
 	assert.match(seen.notes.at(-1)![0], /result ready.*lesson/);
 	close();
+});
+
+test("package ships the agent-board skill with valid core script references", () => {
+	const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
+	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+		files: string[];
+		pi: { skills?: string[] };
+	};
+	assert.ok(pkg.files.includes("skills"));
+	assert.deepEqual(pkg.pi.skills, ["./skills"]);
+
+	const skillPath = join(root, "skills", "agent-board", "SKILL.md");
+	assert.ok(existsSync(skillPath));
+	const text = readFileSync(skillPath, "utf8");
+	assert.match(text, /^---\nname: agent-board\ndescription: .+\n---\n/);
+	for (const required of ["../../core/comm.py", "../../core/proof.py", "../../core/render.py", "../../core/swarm.py", "swarm_read", "swarm_post", "swarm_wait"]) {
+		assert.ok(text.includes(required), `missing ${required}`);
+	}
+	for (const match of text.matchAll(/\.\.\/[^\s`'"]+\.py/g)) {
+		assert.ok(existsSync(resolve(dirname(skillPath), match[0])), `missing script ${match[0]}`);
+	}
 });

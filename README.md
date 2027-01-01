@@ -72,6 +72,7 @@ These are enough for most work:
 | `/swarm status` | Every solve in this repository |
 | `/swarm-board` | Read what the agents said to each other |
 | `/swarm-team` | See and choose who works |
+| `agent-board` (installed skill) | Open-board cross-harness coordination (`lead`/`join`/`peer` via `core/comm.py`), rich board reports, and hash-chained proof ledger (`core/proof.py`) |
 
 [docs/commands.md](docs/commands.md) has all of them, with the options and the tools the model gets.
 
