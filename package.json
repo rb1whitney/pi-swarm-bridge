@@ -33,6 +33,7 @@
   ],
   "files": [
     "extensions",
+    "skills",
     "core/*.py",
     "core/*.json",
     "core/*.md",
@@ -43,6 +44,9 @@
   "pi": {
     "extensions": [
       "./extensions/index.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   },
   "scripts": {

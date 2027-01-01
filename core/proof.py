@@ -14,7 +14,10 @@ import hmac
 import json
 import os
 import re
+import shlex
 import stat
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -454,14 +457,29 @@ def explain(
     return render_explain(ok, root, errors, records, mode)
 
 
+def _git_diff_sha256(cwd: Path) -> str | None:
+    """Return SHA-256 of `git diff HEAD` in cwd, or None if not in a git checkout with HEAD."""
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(cwd), "diff", "--no-color", "HEAD"],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    return _sha256_hex(res.stdout)
+
+
 def _cli(argv: list[str] | None = None) -> int:
     """The command line for a ledger outside a run. Returns 1 when the ledger does not verify."""
     import argparse
 
-    ap = argparse.ArgumentParser(description="Append, verify, or explain a hash-chained proof ledger.")
+    ap = argparse.ArgumentParser(description="Append, run, verify, or explain a hash-chained proof ledger.")
     sub = ap.add_subparsers(dest="cmd_name", required=True)
 
-    p_app = sub.add_parser("append", help="append one observed event to a proof ledger")
+    p_app = sub.add_parser("append", help="append one self-reported event to a proof ledger")
     p_app.add_argument("ledger", type=Path)
     p_app.add_argument("--phase", required=True)
     p_app.add_argument("--actor", required=True)
@@ -476,6 +494,20 @@ def _cli(argv: list[str] | None = None) -> int:
     p_app.add_argument("--topic")
     p_app.add_argument("--sign-root", type=Path, help="board root to derive topic-bound HMAC key via board.key")
 
+    p_run = sub.add_parser(
+        "run",
+        help="execute a command without a shell and record its observed receipt",
+        usage="%(prog)s [options] ledger -- <cmd...>",
+        epilog="Example: proof.py run ledger.proof.jsonl --actor agy --repo app -- python3 -m unittest",
+    )
+    p_run.add_argument("ledger", type=Path)
+    p_run.add_argument("--actor", required=True)
+    p_run.add_argument("--repo")
+    p_run.add_argument("--phase", default="check")
+    p_run.add_argument("--cwd", type=Path, default=Path("."))
+    p_run.add_argument("--topic")
+    p_run.add_argument("--sign-root", type=Path, help="board root to derive topic-bound HMAC key via board.key")
+
     for name, help_text in (
         ("verify", "verify ledger integrity and print root hash"),
         ("explain", "verify and render PR proof table + root hash"),
@@ -489,7 +521,13 @@ def _cli(argv: list[str] | None = None) -> int:
         if name == "explain":
             p.add_argument("--json", action="store_true")
 
-    args = ap.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    run_cmd: list[str] = []
+    if raw and raw[0] == "run" and "--" in raw:
+        idx = raw.index("--")
+        run_cmd = raw[idx + 1 :]
+        raw = raw[:idx]
+    args = ap.parse_args(raw)
     key = None
     if args.sign_root is not None:
         raw_key = comm.board_key(args.sign_root)
@@ -500,6 +538,46 @@ def _cli(argv: list[str] | None = None) -> int:
             print("proof: --topic is required when using --sign-root", flush=True)
             return 1
         key = derive_key(raw_key, args.topic)
+
+    if args.cmd_name == "run":
+        cmd = run_cmd
+        if not cmd:
+            print("proof: run requires a command after --", flush=True)
+            return 1
+        cwd = args.cwd.resolve()
+        diff_sha = _git_diff_sha256(cwd)
+        try:
+            proc = subprocess.run(cmd, cwd=str(cwd), capture_output=True)
+        except OSError as exc:
+            print(f"proof: cannot execute command: {_cell(exc, 200)}", flush=True)
+            return 1
+        combined = proc.stdout + proc.stderr
+        event: dict[str, object] = {
+            "phase": args.phase,
+            "actor": args.actor,
+            "cmd": " ".join(shlex.quote(part) for part in cmd),
+            "exit": proc.returncode,
+            "log_sha256": _sha256_hex(combined),
+        }
+        if args.repo:
+            event["repo"] = args.repo
+        if diff_sha is not None:
+            event["diff_sha256"] = diff_sha
+        if args.sign_root is None and comm.board_key(args.ledger.parent) is not None:
+            print(
+                "proof: note: board.key is configured; pass --sign-root <board_root> --topic <topic> to sign",
+                file=sys.stderr,
+            )
+        try:
+            rec = append(args.ledger, event, key=key, require_sig=bool(key), topic=args.topic)
+        except (OSError, ValueError) as exc:
+            print(f"proof: {_cell(exc, 200)}", flush=True)
+            return 1
+        print(f"seq={rec['seq']} exit={proc.returncode} hash={rec['hash']}")
+        if proc.returncode != 0 and combined:
+            tail = combined[-4096:].decode("utf-8", errors="replace")
+            print(tail, file=sys.stderr, end="" if tail.endswith("\n") else "\n")
+        return proc.returncode
 
     if args.cmd_name == "append":
         event: dict[str, object] = {"phase": args.phase, "actor": args.actor}
@@ -520,6 +598,11 @@ def _cli(argv: list[str] | None = None) -> int:
                 print(f"proof: cannot hash log file: {_cell(args.log, 120)}", flush=True)
                 return 1
             event["log_sha256"] = digest
+        if args.sign_root is None and comm.board_key(args.ledger.parent) is not None:
+            print(
+                "proof: note: board.key is configured; pass --sign-root <board_root> --topic <topic> to sign",
+                file=sys.stderr,
+            )
         try:
             rec = append(args.ledger, event, key=key, require_sig=bool(key), topic=args.topic)
         except (OSError, ValueError) as exc:

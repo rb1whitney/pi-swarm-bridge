@@ -920,5 +920,89 @@ class TestBridgeNative(Base):
         self.assertIn("BRIDGED native#1", out)
 
 
+class BoardV2ErgonomicsTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="comm-v2-"))
+        self.state = Path(tempfile.mkdtemp(prefix="comm-v2-state-"))
+        self.old_state = os.environ.get("AGENT_COMM_STATE")
+        self.old_key = os.environ.get("AGENT_COMM_KEY_FILE")
+        os.environ["AGENT_COMM_STATE"] = str(self.state)
+        os.environ["AGENT_COMM_KEY_FILE"] = str(self.state / "nonexistent.key")
+
+    def tearDown(self):
+        for var, val in (("AGENT_COMM_STATE", self.old_state), ("AGENT_COMM_KEY_FILE", self.old_key)):
+            if val is None:
+                os.environ.pop(var, None)
+            else:
+                os.environ[var] = val
+        shutil.rmtree(self.root, ignore_errors=True)
+        shutil.rmtree(self.state, ignore_errors=True)
+
+    def test_wait_skips_own_broadcast_post(self):
+        run(self.root, "post", "--topic", "t1", "--from", "agy", "--to", "all", "--type", "reply", stdin="hi")
+        r = run(self.root, "wait", "--topic", "t1", "--to", "agy", "--cursor", "agy",
+                "--interval", "0.1", "--timeout", "0.3", check=False)
+        self.assertEqual(r.returncode, 2)
+
+    def test_read_limit_and_ack_subcommand(self):
+        m1 = run(
+            self.root, "post", "--topic", "t1", "--from", "claude", "--to", "agy", "--type", "reply", stdin="1"
+        ).stdout.strip()
+        m2 = run(
+            self.root, "post", "--topic", "t1", "--from", "claude", "--to", "agy", "--type", "reply", stdin="2"
+        ).stdout.strip()
+        first = json.loads(
+            run(self.root, "read", "--topic", "t1", "--to", "agy", "--cursor", "agy", "--limit", "1", "--json").stdout
+        )
+        self.assertEqual([m["id"] for m in first], [m1])
+        run(self.root, "ack", "--topic", "t1", "--cursor", "agy", "--id", m2)
+        rest = json.loads(run(self.root, "read", "--topic", "t1", "--to", "agy", "--cursor", "agy", "--json").stdout)
+        self.assertEqual(rest, [])
+
+    def test_lead_claim_resigns_when_key_added_and_status_prints_sig(self):
+        run(self.root, "lead", "claim", "--topic", "t1", "--name", "agy")
+        os.environ["AGENT_COMM_KEY_FILE"] = str(self.state / "board.key")
+        run(self.root, "keygen")
+        before = json.loads(run(self.root, "lead", "show", "--topic", "t1").stdout)
+        self.assertEqual(before["sig_status"], "unsigned")
+        run(self.root, "lead", "claim", "--topic", "t1", "--name", "agy")
+        after = json.loads(run(self.root, "lead", "show", "--topic", "t1").stdout)
+        self.assertEqual(after["sig_status"], "valid")
+        st = run(self.root, "status", "--topic", "t1").stdout
+        self.assertIn("sig=valid", st)
+
+    def test_where_and_stderr_warnings_for_missing_topic_and_untrusted(self):
+        where = run(self.root, "where").stdout.strip()
+        self.assertEqual(Path(where), self.root.resolve())
+        missing = run(self.root, "read", "--topic", "nope", check=False)
+        self.assertEqual(missing.returncode, 0)
+        self.assertIn("does not exist", missing.stderr)
+        run(self.root, "post", "--topic", "t1", "--from", "claude", "--to", "agy", "--type", "reply", stdin="unsigned")
+        os.environ["AGENT_COMM_KEY_FILE"] = str(self.state / "board.key")
+        run(self.root, "keygen")
+        hidden = run(self.root, "read", "--topic", "t1", "--to", "agy")
+        self.assertIn("1 untrusted message(s) hidden", hidden.stderr)
+
+    def test_wait_type_filter_and_lead_show_no_lead_message(self):
+        no_lead = run(self.root, "lead", "show", "--topic", "t-empty", check=False)
+        self.assertEqual(no_lead.returncode, 1)
+        self.assertIn("no lead", no_lead.stderr)
+        run(self.root, "post", "--topic", "t2", "--from", "agy", "--to", "claude", "--type", "ack", stdin="ack")
+        r_skip = run(
+            self.root, "wait", "--topic", "t2", "--to", "claude", "--cursor", "claude",
+            "--type", "done,blocker", "--interval", "0.1", "--timeout", "0.25", check=False,
+        )
+        self.assertEqual(r_skip.returncode, 2)
+        m_done = run(
+            self.root, "post", "--topic", "t2", "--from", "agy", "--to", "claude", "--type", "done", stdin="ok"
+        ).stdout.strip()
+        r_hit = run(
+            self.root, "wait", "--topic", "t2", "--to", "claude", "--cursor", "claude",
+            "--type", "done,blocker", "--interval", "0.1", "--timeout", "1", check=False,
+        )
+        self.assertEqual(r_hit.returncode, 0)
+        self.assertIn(f"NEW {m_done}", r_hit.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

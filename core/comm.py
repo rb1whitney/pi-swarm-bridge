@@ -622,11 +622,15 @@ def write_roster(tdir, name, state=None, owned=None, role=None):
         return rec
 
 
-def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None):
+def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None, types=None):
     """Poll until a message for `name` arrives and print its id, never its text. Returns 0 when found, 2 on a
     timeout.
 
     With `follow` it keeps going after each message. Messages the board key does not vouch for are ignored."""
+    want_types = None
+    if types:
+        want_types = {t.strip() for t in types.split(",") if t.strip()}
+        _check(bool(want_types) and want_types.issubset(TYPES), f"invalid --type filter: {types!r}")
     _check(
         isinstance(interval, (int, float))
         and not isinstance(interval, bool)
@@ -654,7 +658,12 @@ def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None):
             write_roster(tdir, heartbeat)
         for m in messages(tdir, skip_ids=seen):
             seen.add(m["id"])
-            if addressed(m, name) and trusted(key, m):
+            if (
+                addressed(m, name)
+                and m.get("from") != name
+                and (want_types is None or m.get("type") in want_types)
+                and trusted(key, m)
+            ):
                 print(f"NEW {m['id']} from={m['from']} type={m['type']}", flush=True)
                 if not follow:
                     return 0
@@ -800,6 +809,10 @@ def lead(tdir, action, name=None, stale_after=None):
             _atomic_write(path, json.dumps(rec) + "\n")
             return 0, rec
         if holder.get("name") == name:
+            if key is not None and lead_sig_status(key, tdir.name, holder) != "valid":
+                rec = _new(name)
+                _atomic_write(path, json.dumps(rec) + "\n")
+                return 0, rec
             return 0, holder
         if stale_after is None:
             return 1, holder
@@ -876,7 +889,8 @@ def _print_status(info):
     print(f"Topic: {info['topic']}")
     holder = info["lead"]
     if isinstance(holder, dict) and holder.get("name"):
-        print(f"Lead: {holder['name']} ({_format_age(holder.get('ts'))} ago)")
+        sig = holder.get("sig_status", "unknown")
+        print(f"Lead: {holder['name']} ({_format_age(holder.get('ts'))} ago, sig={sig})")
     else:
         print("Lead: none")
     if info["latest_id"]:
@@ -900,7 +914,7 @@ def _print_status(info):
 
 
 def main(argv=None):
-    """The command line of the board. Bad input ends with a message and exit 1, not a traceback."""
+    """The command line of the board. Bad input ends with a message and exit 64, not a traceback."""
     ap = argparse.ArgumentParser(
         prog="comm.py",
         description=__doc__,
@@ -923,6 +937,7 @@ def main(argv=None):
         "roster": "update an agent's roster state, owned files, or role",
         "bridge-ack": "check or record cross-board bridge forwarding (loop guard)",
         "lead": "claim, release, or show the single topic lead",
+        "ack": "mark one or more message ids as seen in a cursor file",
         "bridge-native": "forward agy native-board posts that @mention a shared-board peer onto this topic",
     }
     for c, h in sub_help.items():
@@ -945,8 +960,9 @@ def main(argv=None):
             p.add_argument("--from", dest="frm", help="only messages from this name")
             p.add_argument(
                 "--cursor",
-                help="seen-id cursor file (bare name resolves to <root>/<topic>/<name>.cursor)",
+                help="seen-id cursor file (bare name resolves off-board under $AGENT_COMM_STATE; see cursor-path)",
             )
+            p.add_argument("--limit", type=int, help="return and advance cursor by at most N messages")
         elif c == "index":
             p.add_argument("--out", required=True, help="output Markdown path")
             p.add_argument("--archive", help="safe relative path linked from the index header")
@@ -959,9 +975,10 @@ def main(argv=None):
             p.add_argument("--follow", action="store_true", help="emit every new message, never exit")
             p.add_argument(
                 "--cursor",
-                help="treat ids in this file as seen (not modified; bare name resolves inside topic dir)",
+                help="treat ids in this file as seen (not modified; bare name resolves under $AGENT_COMM_STATE)",
             )
             p.add_argument("--heartbeat", help="roster name whose ts is refreshed every poll")
+            p.add_argument("--type", dest="types", help="optional comma-separated message types to wake on")
         elif c == "roster":
             p.add_argument("--name", required=True, help="agent name")
             p.add_argument("--state", required=True, choices=STATES, help="agent state")
@@ -977,6 +994,11 @@ def main(argv=None):
             p.add_argument("--target", required=True, help="target board/harness name")
             p.add_argument("--id", required=True, help="message id")
             p.add_argument("--check", action="store_true", help="exit 0 = forward, 1 = drop")
+        elif c == "ack":
+            p.add_argument("--cursor", required=True, help="cursor name or file path to update")
+            p.add_argument(
+                "--id", dest="ids", action="append", required=True, help="message id to mark seen (repeatable)"
+            )
         elif c == "lead":
             p.add_argument("action", choices=("claim", "release", "show"), help="lead action")
             p.add_argument("--name", help="agent name (required for claim and release)")
@@ -998,10 +1020,15 @@ def main(argv=None):
     cp.add_argument("--name", required=True)
     sub.add_parser("keygen", help="create the board HMAC key (0600, outside OneDrive)",
                    description="create the board HMAC key at $AGENT_COMM_KEY_FILE; refuses to overwrite")
+    sub.add_parser("where", help="print the resolved board root directory",
+                   description="print the resolved absolute path of the board root directory")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "keygen":
             print(keygen())
+            return 0
+        if a.cmd == "where":
+            print(Path(a.root).expanduser().resolve())
             return 0
         if a.cmd == "cursor-path":
             _name(a.name, "name")
@@ -1030,6 +1057,10 @@ def main(argv=None):
             except (OSError, CommError) as e:
                 print(f"comm.py: warning: failed to update INDEX.md: {e}", file=sys.stderr)
         elif a.cmd == "read":
+            if a.limit is not None:
+                _check(a.limit > 0, f"--limit must be > 0: {a.limit!r}")
+            if not tdir.is_dir():
+                print(f"comm.py: warning: topic {a.topic!r} does not exist under {a.root}", file=sys.stderr)
             key = board_key(a.root)  # before the cursor moves, so a key error loses nothing
             got = [
                 m for m in messages(tdir)
@@ -1039,16 +1070,27 @@ def main(argv=None):
                 m["sig_status"] = sig_status(key, m)
             if not a.all:
                 # With a key, untrusted text never reaches a reader unless asked for by --all.
-                got = [m for m in got if m["sig_status"] in ("valid", "nokey")]
+                trusted_got = [m for m in got if m["sig_status"] in ("valid", "nokey")]
+                hidden = len(got) - len(trusted_got)
+                if hidden:
+                    print(
+                        f"comm.py: warning: {hidden} untrusted message(s) hidden on {a.topic} (pass --all to inspect)",
+                        file=sys.stderr,
+                    )
+                got = trusted_got
             if a.cursor and got:
                 # Seen-id set, not max seq: a lower seq can land after a higher one.
                 cur = _resolve_cursor(tdir, a.cursor)
                 with _file_lock(Path(f"{cur}.lock")):
                     seen = _read_cursor(cur)
                     got = [m for m in got if m["id"] not in seen]
+                    if a.limit is not None:
+                        got = got[:a.limit]
                     if got:
                         _mkdir(cur.parent)
                         _atomic_write(cur, "\n".join(sorted(seen | {m["id"] for m in got})) + "\n")
+            elif a.limit is not None:
+                got = got[:a.limit]
             if a.json:
                 print(json.dumps(got, indent=1))
             elif a.full:
@@ -1081,14 +1123,24 @@ def main(argv=None):
                 _print_status(info)
         elif a.cmd == "wait":
             _name(a.to, "to")
-            return wait(tdir, a.to, a.interval, a.timeout, a.follow, a.cursor, a.heartbeat)
+            return wait(tdir, a.to, a.interval, a.timeout, a.follow, a.cursor, a.heartbeat, a.types)
         elif a.cmd == "roster":
             owned = None if a.owned is None else [o for o in a.owned.split(",") if o]
             write_roster(tdir, a.name, a.state, owned, a.role)
+        elif a.cmd == "ack":
+            for mid in a.ids:
+                _check(_match(ID_RE, mid), f"invalid id {mid!r}")
+            cur = _resolve_cursor(tdir, a.cursor)
+            with _file_lock(Path(f"{cur}.lock")):
+                seen = _read_cursor(cur)
+                _mkdir(cur.parent)
+                _atomic_write(cur, "\n".join(sorted(seen | set(a.ids))) + "\n")
         elif a.cmd == "lead":
             code, payload = lead(tdir, a.action, a.name, a.stale_after)
             if payload:
                 print(json.dumps(payload))
+            elif code != 0 and a.action == "show":
+                print("comm.py: no lead", file=sys.stderr)
             return code
         elif a.cmd == "bridge-native":
             _check(math.isfinite(a.interval) and a.interval >= MIN_INTERVAL, f"--interval must be >= {MIN_INTERVAL}")

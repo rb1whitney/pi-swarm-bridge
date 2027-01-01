@@ -5,6 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+- Added the installed `agent-board` skill (`pi.skills: ["./skills"]`) exposing open-board cross-harness coordination (`lead`/`join`/`peer` via `swarm_read`/`swarm_post`/`swarm_wait` and `core/comm.py`), rich board inspection/reports, and the hash-chained proof ledger (`core/proof.py`), plus `AGENTS.md`.
 - The reviewer gets everything you posted after the request in numbered parts and rules on each. The result and the report
   name the parts it did not rule on.
 - With several repositories, the links to `node_modules` and `.venv` that a run makes are no longer part of its result.
