@@ -248,11 +248,13 @@ test("swarm_read and swarm_post enforce safety guards", async () => {
 	const { tools, ctx, seen, close } = load([PLANNED]);
 	await assert.rejects(() => tools.get("swarm_post").execute("1", { topic: "fix-login-1", to: ["all"], type: "reply", body: "hi" }, undefined, undefined, ctx), /only the user/);
 	await tools.get("swarm_post").execute("2", { topic: "notes", to: ["agy"], type: "reply", body: "hello" }, undefined, undefined, ctx);
-	assert.equal(seen.comms.length, 1);
+	await tools.get("swarm_post").execute("2b", { topic: "notes", to: ["human"], type: "blocker", body: "need approval" }, undefined, undefined, ctx);
+	await assert.rejects(() => tools.get("swarm_post").execute("2c", { topic: "notes", to: ["human"], type: "reply", body: "hi" }, undefined, undefined, ctx), /only for type 'blocker'/);
+	assert.equal(seen.comms.length, 2);
 	// Started since the last look, for example in another terminal.
 	seen.runs = [PLANNED, { ...PLANNED, topic: "notes" }];
 	await assert.rejects(() => tools.get("swarm_post").execute("3", { topic: "notes", to: ["agy"], type: "reply", body: "hi" }, undefined, undefined, ctx), /only the user/);
-	assert.equal(seen.comms.length, 1);
+	assert.equal(seen.comms.length, 2);
 	close();
 });
 
@@ -347,7 +349,7 @@ test("package ships the agent-board skill with valid in-repo script references a
 		assert.ok(text.includes(required), `missing ${required}`);
 	}
 	assert.match(text, /`lead show`[^\n]*exits `0`/);
-	assert.match(text, /`swarm_post` refuses `human`/);
+	assert.match(text, /allows `human` only for `type: "blocker"`/);
 	for (const match of text.matchAll(/\.\.\/[^\s`'"{}]+\.py/g)) {
 		const target = resolve(dirname(skillPath), match[0]);
 		assert.ok(existsSync(target), `missing script ${match[0]}`);

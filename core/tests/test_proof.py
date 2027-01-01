@@ -368,6 +368,32 @@ class ProofLedgerIntegrationTest(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("missing required signature", text)
 
+    def test_solo_cli_run_executes_command_and_records_observed_receipt(self):
+        ledger = self.base / "run.proof.jsonl"
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = proof._cli([
+                "run", str(ledger), "--actor", "agy", "--repo", "demo", "--topic", "t-run",
+                "--", sys.executable, "-c", "print('hello-proof')",
+            ])
+        self.assertEqual(rc, 0)
+        self.assertIn("exit=0", out.getvalue())
+
+        out_fail = io.StringIO()
+        with contextlib.redirect_stdout(out_fail):
+            rc_fail = proof._cli([
+                "run", str(ledger), "--actor", "agy", "--repo", "demo", "--topic", "t-run",
+                "--", sys.executable, "-c", "import sys; sys.exit(3)",
+            ])
+        self.assertEqual(rc_fail, 3)
+        self.assertIn("exit=3", out_fail.getvalue())
+
+        ok, root, errors, records, _mode = proof.verify_with_records(ledger, topic="t-run")
+        self.assertTrue(ok, errors)
+        self.assertIsNotNone(root)
+        self.assertEqual([r["exit"] for r in records], [0, 3])
+        self.assertTrue(all(len(r["log_sha256"]) == 64 for r in records))
+
 
 if __name__ == "__main__":
     unittest.main()
