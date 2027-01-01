@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
 import { initTheme } from "@earendil-works/pi-coding-agent";
@@ -296,7 +296,38 @@ test("the user hears of a suggested lesson when the work is finished", async (t)
 	close();
 });
 
-test("package ships the agent-board skill with valid core script references", () => {
+// Written so the pattern does not match its own source, and this file is scanned like any other.
+const BYPASS_RE = /(?<![\w-])--?(?:no-verify|no-gpg-sign|yes|auto-approve|yolo|(?:allow-)?dangerously-[a-z-]+)\b|bypass[P]ermissions/;
+const INDEX_RE = /^\|([^\s:|]+):\{([^}]*)\}/gm;
+const INDEXED_DIRS = ["extensions", "core", "skills/agent-board", "test", "bench", "docs", ".github/workflows"];
+
+function repoFiles(root: string): string[] {
+	const out = execFileSync("git", ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8" });
+	return [...new Set(out.split("\0").filter(Boolean))].sort();
+}
+
+function scanProblems(root: string): string[] {
+	const found: string[] = [];
+	for (const rel of repoFiles(root)) {
+		const full = join(root, rel);
+		if (!existsSync(full) && !lstatSync(full, { throwIfNoEntry: false })) continue;
+		const st = lstatSync(full);
+		if (st.isSymbolicLink()) {
+			found.push(`${rel}: symlink`);
+		} else if (st.isFile()) {
+			const m = BYPASS_RE.exec(readFileSync(full, "utf8"));
+			if (m) found.push(`${rel}: ${m[0]}`);
+		}
+	}
+	return found;
+}
+
+function isInside(target: string, root: string): boolean {
+	const rel = relative(realpathSync(root), target);
+	return rel !== "" && !rel.startsWith("..") && !rel.startsWith("/");
+}
+
+test("package ships the agent-board skill with valid in-repo script references and safety rules", () => {
 	const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
 		files: string[];
@@ -309,10 +340,55 @@ test("package ships the agent-board skill with valid core script references", ()
 	assert.ok(existsSync(skillPath));
 	const text = readFileSync(skillPath, "utf8");
 	assert.match(text, /^---\nname: agent-board\ndescription: .+\n---\n/);
-	for (const required of ["../../core/comm.py", "../../core/proof.py", "../../core/render.py", "../../core/swarm.py", "swarm_read", "swarm_post", "swarm_wait"]) {
+	for (const required of [
+		"../../core/comm.py", "../../core/proof.py", "../../core/render.py", "../../core/swarm.py",
+		"swarm_read", "swarm_post", "swarm_wait", "sig_status", "`valid`", "`nokey`", "`unsigned`", "`invalid`", "board.key",
+	]) {
 		assert.ok(text.includes(required), `missing ${required}`);
 	}
-	for (const match of text.matchAll(/\.\.\/[^\s`'"]+\.py/g)) {
-		assert.ok(existsSync(resolve(dirname(skillPath), match[0])), `missing script ${match[0]}`);
+	assert.match(text, /`lead show`[^\n]*exits `0`/);
+	assert.match(text, /`swarm_post` refuses `human`/);
+	for (const match of text.matchAll(/\.\.\/[^\s`'"{}]+\.py/g)) {
+		const target = resolve(dirname(skillPath), match[0]);
+		assert.ok(existsSync(target), `missing script ${match[0]}`);
+		assert.ok(isInside(realpathSync(target), root), `script escapes repo: ${match[0]}`);
+	}
+});
+
+test("AGENTS.md index matches tracked repository files", () => {
+	const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
+	const guide = readFileSync(join(root, "AGENTS.md"), "utf8");
+	for (const part of ["retrieval-led reasoning", "[Skills Index]", "[Repo Index]", "claude plugin validate --strict ."]) {
+		assert.ok(guide.includes(part), `AGENTS.md missing ${part}`);
+	}
+	const listed = new Map<string, Set<string>>();
+	for (const m of guide.matchAll(INDEX_RE)) {
+		listed.set(m[1]!, new Set(m[2]!.split(",").filter(Boolean)));
+	}
+	const files = repoFiles(root);
+	for (const folder of INDEXED_DIRS) {
+		const actual = new Set(files.filter((f) => dirname(f) === folder).map((f) => f.slice(folder.length + 1)));
+		assert.deepEqual(listed.get(folder), actual, `AGENTS.md index mismatch for ${folder}`);
+	}
+});
+
+test("no symlinks or approval-bypass flags exist, and the scanner catches planted faults", () => {
+	const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
+	assert.deepEqual(scanProblems(root), []);
+
+	const tmp = mkdtempSync(join(tmpdir(), "swarm-scan-"));
+	try {
+		const fake = join(tmp, "core", "repo");
+		mkdirSync(join(fake, "extensions"), { recursive: true });
+		execFileSync("git", ["init", "-q", fake]);
+		writeFileSync(join(fake, "extensions", "a.ts"), "run --no-" + "verify\n");
+		writeFileSync(join(fake, "ci.yml"), "run --dangerously-" + "skip-permissions\n");
+		writeFileSync(join(fake, "tf.md"), "terraform apply -" + "auto-approve\n");
+		writeFileSync(join(fake, "fine.md"), "say yes or --yesterday; no approval-skipping\n");
+		symlinkSync("fine.md", join(fake, "link.md"));
+		const found = new Set(scanProblems(fake).map((s) => s.split(":")[0]));
+		assert.deepEqual(found, new Set(["extensions/a.ts", "ci.yml", "tf.md", "link.md"]));
+	} finally {
+		rmSync(tmp, { recursive: true, force: true });
 	}
 });
