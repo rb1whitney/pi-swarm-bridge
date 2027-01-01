@@ -622,11 +622,15 @@ def write_roster(tdir, name, state=None, owned=None, role=None):
         return rec
 
 
-def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None):
+def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None, types=None):
     """Poll until a message for `name` arrives and print its id, never its text. Returns 0 when found, 2 on a
     timeout.
 
     With `follow` it keeps going after each message. Messages the board key does not vouch for are ignored."""
+    want_types = None
+    if types:
+        want_types = {t.strip() for t in types.split(",") if t.strip()}
+        _check(bool(want_types) and want_types.issubset(TYPES), f"invalid --type filter: {types!r}")
     _check(
         isinstance(interval, (int, float))
         and not isinstance(interval, bool)
@@ -654,7 +658,12 @@ def wait(tdir, name, interval, timeout, follow, cursor=None, heartbeat=None):
             write_roster(tdir, heartbeat)
         for m in messages(tdir, skip_ids=seen):
             seen.add(m["id"])
-            if addressed(m, name) and m.get("from") != name and trusted(key, m):
+            if (
+                addressed(m, name)
+                and m.get("from") != name
+                and (want_types is None or m.get("type") in want_types)
+                and trusted(key, m)
+            ):
                 print(f"NEW {m['id']} from={m['from']} type={m['type']}", flush=True)
                 if not follow:
                     return 0
@@ -969,6 +978,7 @@ def main(argv=None):
                 help="treat ids in this file as seen (not modified; bare name resolves under $AGENT_COMM_STATE)",
             )
             p.add_argument("--heartbeat", help="roster name whose ts is refreshed every poll")
+            p.add_argument("--type", dest="types", help="optional comma-separated message types to wake on")
         elif c == "roster":
             p.add_argument("--name", required=True, help="agent name")
             p.add_argument("--state", required=True, choices=STATES, help="agent state")
@@ -1113,7 +1123,7 @@ def main(argv=None):
                 _print_status(info)
         elif a.cmd == "wait":
             _name(a.to, "to")
-            return wait(tdir, a.to, a.interval, a.timeout, a.follow, a.cursor, a.heartbeat)
+            return wait(tdir, a.to, a.interval, a.timeout, a.follow, a.cursor, a.heartbeat, a.types)
         elif a.cmd == "roster":
             owned = None if a.owned is None else [o for o in a.owned.split(",") if o]
             write_roster(tdir, a.name, a.state, owned, a.role)
@@ -1129,6 +1139,8 @@ def main(argv=None):
             code, payload = lead(tdir, a.action, a.name, a.stale_after)
             if payload:
                 print(json.dumps(payload))
+            elif code != 0 and a.action == "show":
+                print("comm.py: no lead", file=sys.stderr)
             return code
         elif a.cmd == "bridge-native":
             _check(math.isfinite(a.interval) and a.interval >= MIN_INTERVAL, f"--interval must be >= {MIN_INTERVAL}")

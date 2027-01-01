@@ -494,7 +494,12 @@ def _cli(argv: list[str] | None = None) -> int:
     p_app.add_argument("--topic")
     p_app.add_argument("--sign-root", type=Path, help="board root to derive topic-bound HMAC key via board.key")
 
-    p_run = sub.add_parser("run", help="execute a command without a shell and record its observed receipt")
+    p_run = sub.add_parser(
+        "run",
+        help="execute a command without a shell and record its observed receipt",
+        usage="%(prog)s [options] ledger -- <cmd...>",
+        epilog="Example: proof.py run ledger.proof.jsonl --actor agy --repo app -- python3 -m unittest",
+    )
     p_run.add_argument("ledger", type=Path)
     p_run.add_argument("--actor", required=True)
     p_run.add_argument("--repo")
@@ -558,6 +563,11 @@ def _cli(argv: list[str] | None = None) -> int:
             event["repo"] = args.repo
         if diff_sha is not None:
             event["diff_sha256"] = diff_sha
+        if args.sign_root is None and comm.board_key(args.ledger.parent) is not None:
+            print(
+                "proof: note: board.key is configured; pass --sign-root <board_root> --topic <topic> to sign",
+                file=sys.stderr,
+            )
         try:
             rec = append(args.ledger, event, key=key, require_sig=bool(key), topic=args.topic)
         except (OSError, ValueError) as exc:
@@ -588,6 +598,11 @@ def _cli(argv: list[str] | None = None) -> int:
                 print(f"proof: cannot hash log file: {_cell(args.log, 120)}", flush=True)
                 return 1
             event["log_sha256"] = digest
+        if args.sign_root is None and comm.board_key(args.ledger.parent) is not None:
+            print(
+                "proof: note: board.key is configured; pass --sign-root <board_root> --topic <topic> to sign",
+                file=sys.stderr,
+            )
         try:
             rec = append(args.ledger, event, key=key, require_sig=bool(key), topic=args.topic)
         except (OSError, ValueError) as exc:

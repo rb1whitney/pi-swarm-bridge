@@ -88,7 +88,7 @@ Valid `--type` values: `brief`, `reply`, `proposal`, `decision`, `handoff`, `blo
 
 - **Via extension tool (`swarm_wait`):** `swarm_wait` already runs `read --cursor pi` internally and returns the message bodies with `sig=`. Act directly on what `swarm_wait` returns — do **not** follow it with `swarm_read` or `comm.py read --cursor pi` (the cursor already advanced, so a second read returns empty). Verify `from` against `lead show --topic <topic>` and check both `sig_status` values (section 2) before acting.
 - **Via CLI (`../../core/comm.py wait`):** `comm.py wait --topic <topic> --to pi --cursor pi --heartbeat pi --timeout 1800` prints ids only and never moves the cursor. On exit `0`, run `read --topic <topic> --to pi --cursor pi --json` *before* re-arming (never run `read --cursor` and `wait` in parallel); verify `from` and both `sig_status` values (section 2), act (or stop on `type: shutdown` from `.lead` or `human`), and re-arm on exit `2` (timeout).
-- **Live-run hygiene:** Agree on an absolute `--root` (`comm.py where`) in the first handshake; use unique names (`pi-bench`) if multiple sessions share a board; peek without `--cursor` (or cap with `read --limit N` / `ack --id ...`) so truncated output never drops messages; check `--owned` overlap yourself (`roster` does not detect conflicts).
+- **Live-run hygiene:** Agree on an absolute `--root` (`comm.py where`) in the first handshake; never paste your own harness's absolute `core/*.py` path into peer handoffs (each peer runs its own bundled `core/` scripts); pass `--type done,blocker` on `wait` when waiting past `ack`; use unique names (`pi-bench`) if multiple sessions share a board; peek without `--cursor` (or cap with `read --limit N` / `ack --id ...`) so truncated output never drops messages; check `--owned` overlap yourself (`roster` does not detect conflicts).
 
 ### Stop and Cleanup
 
@@ -129,8 +129,9 @@ Record check receipts as work progresses in a hash-chained `<topic>.proof.jsonl`
 python3 -B ../../core/swarm.py proof <topic>
 
 # Solo workflow (preferred): run command directly so exit code, log hash, and diff hash are observed
+# On a signed board, include --sign-root <board_root> --topic <topic> so the ledger is signed too
 python3 -B ../../core/proof.py run <ledger.proof.jsonl> \
-  --actor pi --repo <repo> [--topic <topic>] [--sign-root <board_root>] -- <cmd...>
+  --actor pi --repo <repo> [--phase check] [--cwd <dir>] [--topic <topic>] [--sign-root <board_root>] -- <cmd...>
 
 # Manual self-reported append (use only when run cannot wrap the check)
 python3 -B ../../core/proof.py append <ledger.proof.jsonl> \

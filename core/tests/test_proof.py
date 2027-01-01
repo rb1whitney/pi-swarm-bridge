@@ -394,6 +394,12 @@ class ProofLedgerIntegrationTest(unittest.TestCase):
         self.assertEqual([r["exit"] for r in records], [0, 3])
         self.assertTrue(all(len(r["log_sha256"]) == 64 for r in records))
 
+        help_proc = subprocess.run(
+            [sys.executable, "-B", str(proof.__file__), "run", "--help"],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertIn("-- <cmd...>", help_proc.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -983,6 +983,26 @@ class BoardV2ErgonomicsTest(unittest.TestCase):
         hidden = run(self.root, "read", "--topic", "t1", "--to", "agy")
         self.assertIn("1 untrusted message(s) hidden", hidden.stderr)
 
+    def test_wait_type_filter_and_lead_show_no_lead_message(self):
+        no_lead = run(self.root, "lead", "show", "--topic", "t-empty", check=False)
+        self.assertEqual(no_lead.returncode, 1)
+        self.assertIn("no lead", no_lead.stderr)
+        run(self.root, "post", "--topic", "t2", "--from", "agy", "--to", "claude", "--type", "ack", stdin="ack")
+        r_skip = run(
+            self.root, "wait", "--topic", "t2", "--to", "claude", "--cursor", "claude",
+            "--type", "done,blocker", "--interval", "0.1", "--timeout", "0.25", check=False,
+        )
+        self.assertEqual(r_skip.returncode, 2)
+        m_done = run(
+            self.root, "post", "--topic", "t2", "--from", "agy", "--to", "claude", "--type", "done", stdin="ok"
+        ).stdout.strip()
+        r_hit = run(
+            self.root, "wait", "--topic", "t2", "--to", "claude", "--cursor", "claude",
+            "--type", "done,blocker", "--interval", "0.1", "--timeout", "1", check=False,
+        )
+        self.assertEqual(r_hit.returncode, 0)
+        self.assertIn(f"NEW {m_done}", r_hit.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
